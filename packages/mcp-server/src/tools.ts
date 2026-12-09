@@ -1,4 +1,4 @@
-import type { CallToolResult, JSONObject, ServerContext } from '@modelcontextprotocol/server';
+import type { JSONObject, ServerContext, ToolResultWithStructuredContent } from '@modelcontextprotocol/server';
 import { McpServer } from '@modelcontextprotocol/server';
 import { createAssetType } from '@workops/domain/asset-types';
 import { createAsset, deleteAsset, getAsset, listAssets, listAssetTypeOptions, listMembers, updateAsset } from '@workops/domain/assets';
@@ -43,11 +43,11 @@ import { db } from './connections';
 // ツールの処理を、呼び出した利用者として実行します。利用者は Gateway のインターセプターが `_meta` に入れた識別子です。
 // 読み取りで対象が見つからないときは null が返るため、失敗にします。
 // 投げた例外は、SDK がその文言で失敗の結果にします。業務のエラーではない例外は、内容をログだけに出し、決まった文言にします。
-// 結果は構造化した値と、その JSON の文字列の両方で返します。ツール結果の検知は文字列の結果を読みます。
+// 結果は構造化した値で返します。SDK がその JSON の文字列を text の結果として添えます。ツール結果の検知は文字列の結果を読みます。
 async function run<T extends JSONObject>(
   ctx: ServerContext,
   operate: (context: Context) => Promise<T | null>,
-): Promise<CallToolResult> {
+): Promise<ToolResultWithStructuredContent<T>> {
   const sub = ctx.mcpReq._meta?.['workops/userSub'];
   if (typeof sub !== 'string') {
     throw new BusinessError('利用者を確認できませんでした。');
@@ -61,7 +61,7 @@ async function run<T extends JSONObject>(
     if (result === null) {
       throw notFoundError();
     }
-    return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+    return { structuredContent: result };
   } catch (error) {
     if (error instanceof BusinessError) {
       throw error;

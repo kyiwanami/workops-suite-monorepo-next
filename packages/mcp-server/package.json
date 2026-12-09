@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@workops/domain": "*",
     "@workops/schema": "*",
     "hono": "4.13.22"

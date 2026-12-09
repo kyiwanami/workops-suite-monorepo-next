@@ -195,7 +195,7 @@ export function createAiBackend(props: {
   const metadataUrls = mcpClientProviders.flatMap((provider) => provider.urls).filter((url) => !url.includes('*'));
   const gateway = new Gateway(stack, 'Gateway', {
     protocolConfiguration: GatewayProtocol.mcp({
-      supportedVersions: [MCPProtocolVersion.of('2025-11-25'), MCPProtocolVersion.of('2026-07-28')],
+      supportedVersions: [MCPProtocolVersion.MCP_2025_11_25, MCPProtocolVersion.MCP_2026_07_28],
     }),
     authorizerConfiguration: GatewayAuthorizer.usingCustomJwt({
       discoveryUrl: `https://cognito-idp.${stack.region}.amazonaws.com/${userPool.userPoolId}/.well-known/openid-configuration`,

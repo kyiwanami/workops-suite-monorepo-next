@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@ai-sdk/react": "4.0.188",
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@shadcn/react": "0.3.1",
     "@workops/domain": "*",
     "@workops/schema": "*",
