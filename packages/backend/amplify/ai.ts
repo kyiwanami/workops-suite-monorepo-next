@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +24,7 @@ import {
   ProtocolType,
   Runtime,
 } from 'aws-cdk-lib/aws-bedrockagentcore';
-import { CfnManagedLoginBranding, CfnUserPoolClient, OAuthScope, ResourceServerScope, UserPool } from 'aws-cdk-lib/aws-cognito';
+import { CfnManagedLoginBranding, CfnUserPool, CfnUserPoolClient, OAuthScope, ResourceServerScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import type { DatabaseCluster } from 'aws-cdk-lib/aws-rds';
@@ -74,20 +73,29 @@ export function createAiBackend(props: {
   });
   const gatewayOAuthScope = OAuthScope.resourceServer(gatewayResourceServer, gatewayScope);
 
-  // 外部のMCPクライアント（Claude Code・Codex など）がログインするクライアントです。
+  // 外部のMCPクライアントが、自分でアプリクライアントを登録できるようにします（動的クライアント登録）。
+  // メタデータ文書で名乗れないクライアント（ChatGPT・Codex・Claude の Web とデスクトップ）は、この登録でログインします。
+  // 登録はトークンなしで受け付け、認可コードのフローだけを許します。登録したクライアントが要求できるスコープは、Gateway のスコープだけです。
+  // aws-cdk-lib にこの設定の型がないため、CloudFormation のプロパティを直接書きます。
+  // ユーザープールがリソースサーバーを参照すると循環するため、スコープは公開の URL とスコープ名から組み立てます。
+  const userPoolResource = userPool.node.defaultChild;
+  assert(userPoolResource instanceof CfnUserPool);
+  userPoolResource.addPropertyOverride('DcrConfiguration', {
+    EnableStatus: 'Enabled',
+    OpenDcrEnabled: true,
+    AllowedScopes: [`${publicUrl}/${gatewayScope.scopeName}`],
+  });
+
+  // メタデータ文書で名乗る外部のMCPクライアント（Claude Code など）がログインするクライアントです。
   // クライアントは自分のメタデータ文書の URL を ID として名乗り、戻り先はその文書の redirect_uris から取られます。
-  // 認可コードのフローには戻り先の登録が要るため、手元で動くクライアントの戻り先（任意のポート）と、
-  // 提供元のクライアントがこのクライアントの ID で接続するときの戻り先と、Codex の戻り先を登録します。
-  // Codex は、接続先の URL の SHA-256 の先頭9バイトを base64url にした値を、手元の戻り先のパスに付けます。
+  // 認可コードのフローには戻り先の登録が要るため、手元で動くクライアントの戻り先（任意のポート）を登録します。
   // クライアントは接続先の Gateway の URL を resource として要求し、Cognito はその URL を aud に入れたトークンを発行します。
-  // Gateway のスコープを許し、Gateway はクライアントの ID で受け付けを判定します。
-  const codexCallbackUrl = `http://127.0.0.1/callback/${createHash('sha256').update(publicUrl).digest().subarray(0, 9).toString('base64url')}`;
   const mcpClient = userPool.addClient('McpClient', {
     generateSecret: false,
     oAuth: {
       flows: { authorizationCodeGrant: true },
       scopes: [OAuthScope.OPENID, gatewayOAuthScope],
-      callbackUrls: ['http://localhost', codexCallbackUrl, ...mcpClientProviders.flatMap((provider) => provider.callbackUrls)],
+      callbackUrls: ['http://localhost'],
     },
     refreshTokenRotationGracePeriod: Duration.seconds(10),
     preventUserExistenceErrors: true,
@@ -128,7 +136,7 @@ export function createAiBackend(props: {
   });
   const tokenExchangeClientResource = tokenExchangeClient.node.defaultChild;
   assert(tokenExchangeClientResource instanceof CfnUserPoolClient);
-  tokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_IMPERSONATION'];
+  tokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_DELEGATION'];
   // 交換用のクライアントのシークレットです。チャットの経路の認証情報プロバイダーが読みます。
   // クライアントと同じスタックに置き、ほかのスタックには ARN だけを渡します。
   const tokenExchangeSecret = new Secret(userPoolStack, 'TokenExchangeClientSecret', {
@@ -143,7 +151,7 @@ export function createAiBackend(props: {
   });
   const harnessTokenExchangeClientResource = harnessTokenExchangeClient.node.defaultChild;
   assert(harnessTokenExchangeClientResource instanceof CfnUserPoolClient);
-  harnessTokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_IMPERSONATION'];
+  harnessTokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_DELEGATION'];
   // Harness 用の交換のクライアントのシークレットです。Harness の認証情報プロバイダーが読みます。
   const harnessTokenExchangeSecret = new Secret(userPoolStack, 'HarnessTokenExchangeClientSecret', {
     secretObjectValue: { clientSecret: harnessTokenExchangeClient.userPoolClientSecret },
@@ -216,10 +224,9 @@ export function createAiBackend(props: {
   // ツールの呼び出しを、ロールごとに許可するポリシーを評価する仕組みです。
   const policyEngine = new PolicyEngine(stack, 'PolicyEngine');
 
-  // Gateway です。公開の URL 宛て（aud）のトークンのうち、外部のMCPクライアント用とトークン交換用のクライアント、メタデータ文書で名乗る MCP クライアントのトークンだけを受け付けます。
-  // メタデータ文書で名乗るクライアントのトークンは、文書の URL がクライアントの ID になります。
+  // Gateway です。公開の URL 宛て（aud）で、Gateway のスコープを持つトークンだけを受け付けます。
+  // 動的クライアント登録で増えるクライアントを受け付けるため、クライアントの ID では絞りません。
   const sandbox = stack.node.tryGetContext('amplify-backend-type') === 'sandbox';
-  const metadataUrls = mcpClientProviders.flatMap((provider) => provider.urls);
   const gateway = new Gateway(stack, 'Gateway', {
     protocolConfiguration: GatewayProtocol.mcp({
       supportedVersions: [MCPProtocolVersion.MCP_2025_11_25, MCPProtocolVersion.MCP_2026_07_28],
@@ -227,12 +234,7 @@ export function createAiBackend(props: {
     authorizerConfiguration: GatewayAuthorizer.usingCustomJwt({
       discoveryUrl: `https://cognito-idp.${stack.region}.amazonaws.com/${userPool.userPoolId}/.well-known/openid-configuration`,
       allowedAudience: [publicUrl],
-      allowedClients: [
-        mcpClient.userPoolClientId,
-        tokenExchangeClient.userPoolClientId,
-        harnessTokenExchangeClient.userPoolClientId,
-        ...metadataUrls,
-      ],
+      allowedScopes: [gatewayOAuthScope.scopeName],
     }),
     interceptorConfigurations: [LambdaInterceptor.forRequest(props.gatewayInterceptor, { passRequestHeaders: true })],
     policyEngineConfiguration: { policyEngine, mode: PolicyEngineMode.ENFORCE },

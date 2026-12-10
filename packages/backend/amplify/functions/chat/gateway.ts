@@ -8,7 +8,7 @@ import { createMCPClient, type MCPClient } from '@ai-sdk/mcp';
 
 const agentCore = new BedrockAgentCoreClient({ region: env.AWS_REGION });
 
-// 利用者のトークンを、交換用のクライアントのトークンに交換します。利用者になりすます形で交換します。
+// 利用者のトークンを、交換用のクライアントのトークンに交換します。交換したトークンの act に、交換用のクライアントが残ります。
 // 画面はこのクライアントのシークレットを持たないため、Harness と Gateway を直接呼べません。
 async function exchangeToken(userToken: string, scopes: string[], customParameters: Record<string, string>) {
   const { workloadAccessToken } = await agentCore.send(
