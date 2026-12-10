@@ -40,7 +40,7 @@ export function UserMenu({
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger className="ml-auto rounded-full md:ml-0">
+        <DropdownMenuTrigger className="ml-auto rounded-full transition-shadow duration-150 ease-out hover:ring-2 hover:ring-input md:ml-0">
           <Avatar>
             <AvatarFallback>{email?.charAt(0).toUpperCase()}</AvatarFallback>
           </Avatar>

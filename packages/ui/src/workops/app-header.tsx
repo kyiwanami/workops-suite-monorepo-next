@@ -26,7 +26,7 @@ export function AppHeader({
   const adminUrl = membership?.isAdmin && portal ? `${portal.urlDomain}/admin/users` : null;
   return (
     <header className="flex h-14 items-center gap-4 border-b bg-card px-4">
-      <a href={portal?.urlDomain} className="flex items-center gap-2 text-base font-bold whitespace-nowrap text-foreground no-underline">
+      <a href={portal?.urlDomain} className="flex items-center gap-2 text-base font-bold whitespace-nowrap text-foreground no-underline transition-opacity duration-150 ease-out hover:opacity-80">
         <Logo />
         Workops Suite
       </a>

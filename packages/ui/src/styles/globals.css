@@ -119,4 +119,13 @@
   body {
     @apply bg-background text-sm text-foreground;
   }
+  /* Tailwind CSS v4 はボタンのカーソルを矢印にするため、押せるボタンを指の形に戻します。 */
+  button:not(:disabled, [aria-disabled='true']),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+  /* ラジオとチェックボックスは文字を押しても選べるため、選択肢の文字も指の形にします。 */
+  [data-slot='field']:has([role='radio'], [role='checkbox']) label {
+    cursor: pointer;
+  }
 }

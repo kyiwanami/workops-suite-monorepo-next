@@ -23,7 +23,7 @@ export function AdminTabs() {
           className={cn(
             '-mb-px border-b-2 px-3 py-2 text-sm font-bold whitespace-nowrap no-underline transition-colors duration-150 ease-out',
             pathname.startsWith(tab.href)
-              ? 'border-primary text-primary'
+              ? 'border-primary text-primary hover:text-primary/80'
               : 'border-transparent text-muted-foreground hover:text-foreground',
           )}
         >

@@ -100,7 +100,7 @@ export function ChatLauncher() {
       type="button"
       hidden={open}
       onClick={() => setOpen(true)}
-      className="fixed right-6 bottom-6 z-30 inline-flex h-11 items-center gap-2 rounded-full bg-card pr-3 pl-4 text-sm font-bold text-foreground shadow-panel outline-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+      className="fixed right-6 bottom-6 z-30 inline-flex h-11 items-center gap-2 rounded-full bg-card pr-3 pl-4 text-sm font-bold text-foreground shadow-panel transition-colors duration-150 ease-out hover:bg-accent outline-ring focus-visible:outline-2 focus-visible:outline-offset-2"
     >
       <AiGlyph />
       AIに頼む

@@ -143,7 +143,7 @@ export function CreateUser({ departments }: { departments: DepartmentOption[] })
         <Alert variant="warning">
           <AlertTitle>{created.name}さんを招待しました。所属を設定できませんでした。</AlertTitle>
           <AlertDescription>
-            <Link href={`/admin/users/${created.sub}`} className="font-bold text-primary">
+            <Link href={`/admin/users/${created.sub}`} className="font-bold text-primary hover:underline">
               所属を設定する
             </Link>
           </AlertDescription>

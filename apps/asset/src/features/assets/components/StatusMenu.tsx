@@ -32,7 +32,7 @@ export function StatusMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger disabled={disabled} className="rounded-full disabled:opacity-60">
-        <Badge variant={badge.variant} className="cursor-pointer gap-1 pr-2">
+        <Badge variant={badge.variant} className="gap-1 pr-2 transition-shadow duration-150 ease-out hover:ring-1 hover:ring-current">
           {badge.label}
           <ChevronDown />
         </Badge>

@@ -44,7 +44,7 @@ export function AppNav({
           className={cn(
             'flex items-center border-y-2 border-t-transparent px-3 text-sm font-bold whitespace-nowrap no-underline transition-colors duration-150 ease-out',
             item.current
-              ? 'border-b-primary text-primary'
+              ? 'border-b-primary text-primary hover:text-primary/80'
               : 'border-b-transparent text-muted-foreground hover:text-foreground',
           )}
         >
