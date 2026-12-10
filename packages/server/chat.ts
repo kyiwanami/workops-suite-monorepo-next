@@ -10,6 +10,9 @@ import type { HostSource } from 'nosecone';
 // 出力にはDBの接続先も入っているため、ブラウザでは読み込みません。
 export const chatApiUrl = outputs.custom.chatApiUrl;
 
+// 外部の AI が接続する、Gateway の公開の URL です。Amplify の出力から読み、ヘッダーの AI と連携のダイアログに渡します。
+export const gatewayUrl = outputs.custom.gatewayUrl;
+
 // CSP の接続先に書けるオリジンかを確かめます。
 function isHostSource(value: string): value is HostSource {
   return URL.canParse(value);
