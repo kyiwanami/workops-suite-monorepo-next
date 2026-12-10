@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,15 +77,17 @@ export function createAiBackend(props: {
   // 外部のMCPクライアント（Claude Code・Codex など）がログインするクライアントです。
   // クライアントは自分のメタデータ文書の URL を ID として名乗り、戻り先はその文書の redirect_uris から取られます。
   // 認可コードのフローには戻り先の登録が要るため、手元で動くクライアントの戻り先（任意のポート）と、
-  // 提供元のクライアントがこのクライアントの ID で接続するときの戻り先を登録します。
+  // 提供元のクライアントがこのクライアントの ID で接続するときの戻り先と、Codex の戻り先を登録します。
+  // Codex は、接続先の URL の SHA-256 の先頭9バイトを base64url にした値を、手元の戻り先のパスに付けます。
   // クライアントは接続先の Gateway の URL を resource として要求し、Cognito はその URL を aud に入れたトークンを発行します。
   // Gateway のスコープを許し、Gateway はクライアントの ID で受け付けを判定します。
+  const codexCallbackUrl = `http://127.0.0.1/callback/${createHash('sha256').update(publicUrl).digest().subarray(0, 9).toString('base64url')}`;
   const mcpClient = userPool.addClient('McpClient', {
     generateSecret: false,
     oAuth: {
       flows: { authorizationCodeGrant: true },
       scopes: [OAuthScope.OPENID, gatewayOAuthScope],
-      callbackUrls: ['http://localhost', ...mcpClientProviders.flatMap((provider) => provider.callbackUrls)],
+      callbackUrls: ['http://localhost', codexCallbackUrl, ...mcpClientProviders.flatMap((provider) => provider.callbackUrls)],
     },
     refreshTokenRotationGracePeriod: Duration.seconds(10),
     preventUserExistenceErrors: true,
