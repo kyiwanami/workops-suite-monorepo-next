@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ArnFormat, AssetHashType, CfnResource, DockerImage, Duration, Names, Stack } from 'aws-cdk-lib';
+import { ArnFormat, AssetHashType, CfnResource, DockerImage, Duration, Fn, Names, Stack } from 'aws-cdk-lib';
 import type { IDependable } from 'constructs';
 import {
   AgentCoreRuntime,
@@ -30,6 +30,7 @@ import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import type { DatabaseCluster } from 'aws-cdk-lib/aws-rds';
 import { CfnDelivery, CfnDeliveryDestination, CfnDeliverySource, LogGroup, LogRetention, RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
+import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from 'aws-cdk-lib/custom-resources';
 import domainPackage from '../../domain/package.json';
 import { buildSync } from 'esbuild';
 import { mcpClientProviders } from './mcp-clients';
@@ -251,6 +252,38 @@ export function createAiBackend(props: {
     const gatewayResource = gateway.node.defaultChild;
     assert(gatewayResource instanceof CfnGateway);
     gatewayResource.domainOverride = { defaultDomain: domain };
+
+    // このアプリのドメインの /mcp と、保護されたリソースのメタデータを、Gateway へ転送するリライトです。
+    // Amplify Hosting のリライトはアプリの設定で、CloudFormation の型がないため、UpdateApp で設定します。
+    // UpdateApp はリライトをまとめて置き換えるため、Amplify の既定のリライト（/<*>）も含めます。
+    const appId = process.env.AWS_APP_ID;
+    assert(appId !== undefined);
+    const gatewayOrigin = `https://${Fn.select(2, Fn.split('/', gateway.gatewayUrl))}`;
+    new AwsCustomResource(stack, 'HostingRewrites', {
+      onUpdate: {
+        service: 'Amplify',
+        action: 'UpdateApp',
+        parameters: {
+          appId,
+          customRules: [
+            { source: '/.well-known/oauth-protected-resource', target: `${gatewayOrigin}/.well-known/oauth-protected-resource`, status: '200' },
+            { source: '/.well-known/oauth-protected-resource/mcp', target: `${gatewayOrigin}/.well-known/oauth-protected-resource/mcp`, status: '200' },
+            { source: '/mcp', target: gateway.gatewayUrl, status: '200' },
+            { source: '/<*>', target: '/index.html', status: '404-200' },
+          ],
+        },
+        physicalResourceId: PhysicalResourceId.of(`${appId}-rewrites`),
+        // 応答はアプリの設定をすべて含み、カスタムリソースが返せる大きさを超えるため、ID だけを返します。
+        outputPaths: ['app.appId'],
+      },
+      policy: AwsCustomResourcePolicy.fromStatements([
+        new PolicyStatement({
+          actions: ['amplify:UpdateApp'],
+          resources: [stack.formatArn({ service: 'amplify', resource: 'apps', resourceName: appId, arnFormat: ArnFormat.SLASH_RESOURCE_NAME })],
+        }),
+      ]),
+      installLatestAwsSdk: false,
+    });
   }
 
   // 業務MCPサーバーを呼べるのは Gateway だけにします。

@@ -47,7 +47,9 @@ export function AiConnect({ url, open, onOpenChange }: { url: string; open: bool
     },
     {
       name: 'ChatGPT',
-      note: 'URL をコピーして、プラグインの画面を開きます。「カスタム MCP サーバーを追加」に URL を貼り、サインインします。',
+      note: 'URL をコピーして、プラグインの画面を開きます。「追加」→「カスタム MCP サーバーを追加」に URL を貼り、「OAuth の詳細設定」で登録方法を「動的クライアント登録（DCR）」、基本スコープを下の値にします。作成から30秒ほど待ってから進み、サインインします。',
+      // ChatGPT は登録の要求にスコープを送らないため、基本スコープに Gateway のスコープを入れてもらいます。
+      scope: `${url}/invoke`,
       action: (
         <Button variant="outline" size="sm" asChild>
           <a
@@ -112,6 +114,13 @@ export function AiConnect({ url, open, onOpenChange }: { url: string; open: bool
               </div>
               {/* コマンドは、行の全幅に表示します。 */}
               {client.command !== undefined && <code className={`block px-3 py-2 ${codeClass}`}>{client.command}</code>}
+              {/* 画面に入れてもらう値は、URL と同じ帯にコピーのボタンを添えて表示します。 */}
+              {client.scope !== undefined && (
+                <div className={`flex items-center gap-2 py-1 pr-1 pl-3 ${codeClass}`}>
+                  <code className="flex-1">{client.scope}</code>
+                  <CopyButton text={client.scope} variant="ghost" />
+                </div>
+              )}
             </li>
           ))}
         </ul>
