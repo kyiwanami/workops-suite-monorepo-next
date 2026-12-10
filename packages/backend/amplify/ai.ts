@@ -76,6 +76,7 @@ export function createAiBackend(props: {
   // 外部のMCPクライアントが、自分でアプリクライアントを登録できるようにします（動的クライアント登録）。
   // メタデータ文書で名乗れないクライアント（ChatGPT・Codex・Claude の Web とデスクトップ）は、この登録でログインします。
   // 登録はトークンなしで受け付け、認可コードのフローだけを許します。登録したクライアントが要求できるスコープは、Gateway のスコープだけです。
+  // スコープを送らずに登録するクライアント（ChatGPT）のために、登録のあとで Gateway を呼ぶスコープを足します（backend.ts）。
   // aws-cdk-lib にこの設定の型がないため、CloudFormation のプロパティを直接書きます。
   // ユーザープールがリソースサーバーを参照すると循環するため、スコープは公開の URL とスコープ名から組み立てます。
   const userPoolResource = userPool.node.defaultChild;
@@ -357,6 +358,7 @@ export function createAiBackend(props: {
 
   return {
     gatewayUrl: publicUrl,
+    gatewayScope: gatewayOAuthScope.scopeName,
     chat: {
       apiUrl: chat.api.url,
       environment: {

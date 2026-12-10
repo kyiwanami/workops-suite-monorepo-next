@@ -15,11 +15,12 @@ import {
 } from 'aws-cdk-lib/aws-cognito';
 import { createAiBackend } from './ai';
 import { chat } from './functions/chat/resource';
+import { clientRegistration } from './functions/client-registration/resource';
 import { gatewayInterceptor } from './functions/gateway-interceptor/resource';
 import { preTokenGeneration } from './functions/pre-token-generation/resource';
 import { userSync } from './functions/user-sync/resource';
 
-const app = defineBackend({ preTokenGeneration, gatewayInterceptor, chat, userSync });
+const app = defineBackend({ preTokenGeneration, gatewayInterceptor, chat, userSync, clientRegistration });
 
 // Blocks の Aurora と、デプロイ時に Drizzle のマイグレーションを適用する仕組みを構築します。
 const database = await createBlocksBackend(app.createStack('blocks'));
@@ -112,6 +113,23 @@ const ai = createAiBackend({
   databaseName: database.databaseName,
   gatewayInterceptor: app.gatewayInterceptor.resources.lambda,
   chatFunction: app.chat.resources.lambda,
+});
+
+// 動的クライアント登録で登録されたクライアントに、ChatGPT が認可で求めるスコープ（openid・email・Gateway のスコープ）を足します。
+// 登録は、アカウントの CloudTrail の証跡が記録し、EventBridge が受けます。対象は、このユーザープールの成功した登録だけです。
+app.clientRegistration.addEnvironment('SCOPES', [OAuthScope.OPENID.scopeName, OAuthScope.EMAIL.scopeName, ai.gatewayScope].join(' '));
+userPool.grant(app.clientRegistration.resources.lambda, 'cognito-idp:DescribeUserPoolClient', 'cognito-idp:UpdateUserPoolClient');
+new Rule(stack, 'ClientRegistrationRule', {
+  eventPattern: {
+    source: ['aws.cognito-idp'],
+    detailType: ['AWS Service Event via CloudTrail'],
+    detail: {
+      eventSource: ['cognito-idp.amazonaws.com'],
+      eventName: ['Register_POST'],
+      additionalEventData: { userPoolId: [userPool.userPoolId], responseParameters: { status: [201] } },
+    },
+  },
+  targets: [new LambdaFunction(app.clientRegistration.resources.lambda)],
 });
 
 // チャットのAPIの処理が読む値です。
