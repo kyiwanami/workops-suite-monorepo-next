@@ -8,6 +8,7 @@ import type { IDependable } from 'constructs';
 import {
   AgentCoreRuntime,
   AgentRuntimeArtifact,
+  CfnGateway,
   CfnGatewayRateLimit,
   CfnResourcePolicy,
   Gateway,
@@ -23,14 +24,7 @@ import {
   ProtocolType,
   Runtime,
 } from 'aws-cdk-lib/aws-bedrockagentcore';
-import {
-  CfnManagedLoginBranding,
-  CfnUserPoolClient,
-  OAuthScope,
-  ResourceServerScope,
-  UserPool,
-  UserPoolResourceServer,
-} from 'aws-cdk-lib/aws-cognito';
+import { CfnManagedLoginBranding, CfnUserPoolClient, OAuthScope, ResourceServerScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import type { DatabaseCluster } from 'aws-cdk-lib/aws-rds';
@@ -63,17 +57,33 @@ export function createAiBackend(props: {
   // ユーザープールのリソースは、ユーザープールと同じスタックに置きます。
   const userPoolStack = Stack.of(userPool);
 
+  // 外部のMCPクライアントが接続する、Gateway の公開の URL です。Hosting では、このアプリのドメインの /mcp を、Amplify のリライトで Gateway へ転送します。
+  // 手元には公開のドメインがないため localhost の URL を使い、外部の MCP クライアントは手元の Gateway に接続できません。
+  const domain = process.env.AWS_APP_ID === undefined ? undefined : `${process.env.AWS_BRANCH}.${process.env.AWS_APP_ID}.amplifyapp.com`;
+  const publicUrl = `https://${domain ?? 'localhost'}/mcp`;
+
+  // Gateway の公開の URL を識別子にしたリソースサーバーです。トークンを公開の URL を resource として要求すると、
+  // Cognito は登録したリソースサーバーの URL だけを受け付けて、トークンの aud にその URL を入れます。
+  // resource を付けた要求で発行できるのは、このリソースサーバーのスコープだけです。
+  const gatewayScope = new ResourceServerScope({ scopeName: 'invoke', scopeDescription: 'Gateway の業務のツールを呼ぶ' });
+  const gatewayResourceServer = userPool.addResourceServer('GatewayResourceServer', {
+    identifier: publicUrl,
+    userPoolResourceServerName: 'gateway',
+    scopes: [gatewayScope],
+  });
+  const gatewayOAuthScope = OAuthScope.resourceServer(gatewayResourceServer, gatewayScope);
+
   // 外部のMCPクライアント（Claude Code・Codex など）がログインするクライアントです。
   // クライアントは自分のメタデータ文書の URL を ID として名乗り、戻り先はその文書の redirect_uris から取られます。
   // 認可コードのフローには戻り先の登録が要るため、手元で動くクライアントの戻り先（任意のポート）と、
   // 提供元のクライアントがこのクライアントの ID で接続するときの戻り先を登録します。
   // クライアントは接続先の Gateway の URL を resource として要求し、Cognito はその URL を aud に入れたトークンを発行します。
-  // 標準のスコープだけを許します。Gateway はクライアントの ID で受け付けを判定します。
+  // Gateway のスコープを許し、Gateway はクライアントの ID で受け付けを判定します。
   const mcpClient = userPool.addClient('McpClient', {
     generateSecret: false,
     oAuth: {
       flows: { authorizationCodeGrant: true },
-      scopes: [OAuthScope.OPENID],
+      scopes: [OAuthScope.OPENID, gatewayOAuthScope],
       callbackUrls: ['http://localhost', ...mcpClientProviders.flatMap((provider) => provider.callbackUrls)],
     },
     refreshTokenRotationGracePeriod: Duration.seconds(10),
@@ -107,11 +117,11 @@ export function createAiBackend(props: {
     previous = policy;
   }
 
-  // チャットの経路で、Webアプリのトークンを Gateway 用のトークンに交換するクライアントです。
-  // 交換で発行できるのは元のトークンにあるスコープだけのため、Webアプリと同じチャットのスコープを持たせます。
+  // チャットの経路で、BFF が Webアプリのトークンを Harness 用と Gateway 用のトークンに交換するクライアントです。
+  // 交換で発行できるのは元のトークンにあるスコープだけのため、Webアプリと同じチャットと Gateway のスコープを持たせます。
   const tokenExchangeClient = userPool.addClient('TokenExchangeClient', {
     generateSecret: true,
-    oAuth: { flows: { clientCredentials: true }, scopes: [props.chatScope] },
+    oAuth: { flows: { clientCredentials: true }, scopes: [props.chatScope, gatewayOAuthScope] },
   });
   const tokenExchangeClientResource = tokenExchangeClient.node.defaultChild;
   assert(tokenExchangeClientResource instanceof CfnUserPoolClient);
@@ -120,6 +130,20 @@ export function createAiBackend(props: {
   // クライアントと同じスタックに置き、ほかのスタックには ARN だけを渡します。
   const tokenExchangeSecret = new Secret(userPoolStack, 'TokenExchangeClientSecret', {
     secretObjectValue: { clientSecret: tokenExchangeClient.userPoolClientSecret },
+  });
+
+  // Harness が、BFF から受け取ったトークンを Gateway 用のトークンに交換するクライアントです。
+  // Gateway のポリシーは、このクライアントのトークンに書込みのツールを許しません。書込みは、利用者の承認のあとに BFF が実行します。
+  const harnessTokenExchangeClient = userPool.addClient('HarnessTokenExchangeClient', {
+    generateSecret: true,
+    oAuth: { flows: { clientCredentials: true }, scopes: [gatewayOAuthScope] },
+  });
+  const harnessTokenExchangeClientResource = harnessTokenExchangeClient.node.defaultChild;
+  assert(harnessTokenExchangeClientResource instanceof CfnUserPoolClient);
+  harnessTokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_IMPERSONATION'];
+  // Harness 用の交換のクライアントのシークレットです。Harness の認証情報プロバイダーが読みます。
+  const harnessTokenExchangeSecret = new Secret(userPoolStack, 'HarnessTokenExchangeClientSecret', {
+    secretObjectValue: { clientSecret: harnessTokenExchangeClient.userPoolClientSecret },
   });
 
   // 業務MCPサーバーです。1つのファイルに束ね、自動計装と AWS SDK のパッケージは node_modules に入れて同梱します。
@@ -189,17 +213,23 @@ export function createAiBackend(props: {
   // ツールの呼び出しを、ロールごとに許可するポリシーを評価する仕組みです。
   const policyEngine = new PolicyEngine(stack, 'PolicyEngine');
 
-  // Gateway です。外部のMCPクライアント用とトークン交換用のクライアント、メタデータ文書で名乗る MCP クライアントのトークンだけを受け付けます。
-  // メタデータ文書で名乗るクライアントのトークンは、文書の URL がクライアントの ID になります。ワイルドカードを含む URL は照合できないため除きます。
+  // Gateway です。公開の URL 宛て（aud）のトークンのうち、外部のMCPクライアント用とトークン交換用のクライアント、メタデータ文書で名乗る MCP クライアントのトークンだけを受け付けます。
+  // メタデータ文書で名乗るクライアントのトークンは、文書の URL がクライアントの ID になります。
   const sandbox = stack.node.tryGetContext('amplify-backend-type') === 'sandbox';
-  const metadataUrls = mcpClientProviders.flatMap((provider) => provider.urls).filter((url) => !url.includes('*'));
+  const metadataUrls = mcpClientProviders.flatMap((provider) => provider.urls);
   const gateway = new Gateway(stack, 'Gateway', {
     protocolConfiguration: GatewayProtocol.mcp({
       supportedVersions: [MCPProtocolVersion.MCP_2025_11_25, MCPProtocolVersion.MCP_2026_07_28],
     }),
     authorizerConfiguration: GatewayAuthorizer.usingCustomJwt({
       discoveryUrl: `https://cognito-idp.${stack.region}.amazonaws.com/${userPool.userPoolId}/.well-known/openid-configuration`,
-      allowedClients: [mcpClient.userPoolClientId, tokenExchangeClient.userPoolClientId, ...metadataUrls],
+      allowedAudience: [publicUrl],
+      allowedClients: [
+        mcpClient.userPoolClientId,
+        tokenExchangeClient.userPoolClientId,
+        harnessTokenExchangeClient.userPoolClientId,
+        ...metadataUrls,
+      ],
     }),
     interceptorConfigurations: [LambdaInterceptor.forRequest(props.gatewayInterceptor, { passRequestHeaders: true })],
     policyEngineConfiguration: { policyEngine, mode: PolicyEngineMode.ENFORCE },
@@ -209,15 +239,13 @@ export function createAiBackend(props: {
   // ツール結果の攻撃の検知で、Bedrock のガードレールを呼びます。
   gateway.role.addToPrincipalPolicy(new PolicyStatement({ actions: ['bedrock:InvokeGuardrailChecks'], resources: ['*'] }));
   assert(gateway.gatewayUrl !== undefined);
-
-  // Gateway の URL を識別子にしたリソースサーバーです。MCP クライアントは Gateway の URL を resource としてトークンを要求し、
-  // Cognito は登録したリソースサーバーの URL だけを受け付けて、トークンの aud にその URL を入れます。
-  new UserPoolResourceServer(stack, 'GatewayResourceServer', {
-    userPool,
-    identifier: gateway.gatewayUrl,
-    userPoolResourceServerName: 'gateway',
-    scopes: [new ResourceServerScope({ scopeName: 'invoke', scopeDescription: 'Gateway の業務のツールを呼ぶ' })],
-  });
+  // Gateway が OAuth の案内（保護されたリソースのメタデータと WWW-Authenticate）で示すドメインを、公開のドメインにします。
+  // L2 にこの設定がないため、L1 で書きます。
+  if (domain !== undefined) {
+    const gatewayResource = gateway.node.defaultChild;
+    assert(gatewayResource instanceof CfnGateway);
+    gatewayResource.domainOverride = { defaultDomain: domain };
+  }
 
   // 業務MCPサーバーを呼べるのは Gateway だけにします。
   const runtimePolicy = new CfnResourcePolicy(stack, 'McpServerPolicy', {
@@ -258,7 +286,7 @@ export function createAiBackend(props: {
   target.node.addDependency(runtimePolicy);
 
   // ツールの呼び出しを評価するポリシーです。
-  createPolicies({ stack, policyEngine, gateway, target });
+  createPolicies({ stack, policyEngine, gateway, target, harnessClientId: harnessTokenExchangeClient.userPoolClientId });
 
   // チャットの経路です。チャットのAPIの処理は、登録されたアプリのURLを共有の Aurora から読みます。
   const chat = createChatBackend({
@@ -267,8 +295,12 @@ export function createAiBackend(props: {
     gateway,
     tokenExchangeClient,
     tokenExchangeSecret,
+    harnessTokenExchangeClient,
+    harnessTokenExchangeSecret,
     chatFunction: props.chatFunction,
     chatScope: props.chatScope.scopeName,
+    gatewayPublicUrl: publicUrl,
+    gatewayScope: gatewayOAuthScope.scopeName,
   });
   cluster.grantDataApiAccess(props.chatFunction);
 
@@ -319,18 +351,20 @@ export function createAiBackend(props: {
   }
 
   return {
-    gatewayUrl: gateway.gatewayUrl,
+    gatewayUrl: publicUrl,
     chat: {
       apiUrl: chat.api.url,
       environment: {
         HARNESS_ARN: chat.harness.attrArn,
         GATEWAY_ARN: gateway.gatewayArn,
         GATEWAY_URL: gateway.gatewayUrl,
+        GATEWAY_PUBLIC_URL: publicUrl,
         MEMORY_ID: chat.memory.memoryId,
         GUARDRAIL_ID: chat.guardrail.attrGuardrailId,
         GUARDRAIL_VERSION: chat.guardrailVersion.attrVersion,
         CREDENTIAL_PROVIDER_NAME: chat.credentialProvider.oAuth2CredentialProviderName,
-        CREDENTIAL_PROVIDER_ARN: chat.credentialProvider.credentialProviderArn,
+        GATEWAY_SCOPE: gatewayOAuthScope.scopeName,
+        HARNESS_CREDENTIAL_PROVIDER_ARN: chat.harnessCredentialProvider.credentialProviderArn,
         WORKLOAD_NAME: chat.workloadIdentity.workloadIdentityName,
         HARNESS_IDLE_TIMEOUT: String(chat.idleRuntimeSessionTimeout),
       },

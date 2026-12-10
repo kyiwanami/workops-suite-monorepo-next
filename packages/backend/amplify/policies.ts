@@ -1,6 +1,10 @@
+import { strict as assert } from 'node:assert';
 import { Lazy, Names, type Stack } from 'aws-cdk-lib';
 import { CfnPolicy, type Gateway, Policy, type PolicyEngine, PolicyStatement } from 'aws-cdk-lib/aws-bedrockagentcore';
 import type { IDependable } from 'constructs';
+
+// ツールの結果を攻撃と判定する、プロンプト攻撃の検知の信頼度の閾値です。デプロイのときの環境変数で指定します。この値を超えた結果を AI に渡しません。
+const attackThreshold = process.env.ATTACK_THRESHOLD;
 
 // ロールごとに使えるツールです。業務の処理が求めるロールに合わせます。全体管理者はすべてのツールを使えます。
 const tools = {
@@ -37,66 +41,95 @@ const tools = {
 // 他の利用者が書いた自由記述（件名・説明・理由・資産名・種別の説明）を返す読み取りツールです。
 const freeTextTools = ['list-assets', 'get-asset', 'list-asset-types', 'list-requests', 'get-request', 'list-request-types'];
 
-// Gateway のツールの呼び出しを評価するポリシーです。ポリシーの名前はアカウントで一意のため、L2 が付ける一意の名前にします。
-// ポリシーはツールの定義で検証されるため、Gateway がターゲットからツールの定義を読んだあとに作ります。
+// Gateway のツールの呼び出しを評価するポリシーの文です。デプロイとポリシーの検証で、同じ文を使います。
 // JWT のクレームは Cedar ではタグになり、L2 の部品では読めないため、Cedar の文で書きます。
+// 書込みのツールは、Harness 用の交換のクライアントのトークンには許しません。チャットの書込みは、利用者の承認のあとに BFF が実行します。
+// guardrail は、ツールの結果をガードレールで調べるポリシーです。ガードレールのポリシーは、アクションを1つだけ書きます。
+export function policyStatements(props: {
+  gatewayArn: string;
+  // Harness 用の交換のクライアントの ID
+  harnessClientId: string;
+  // プロンプト攻撃の検知の信頼度の閾値（0〜1）
+  attackThreshold: string;
+}) {
+  const resource = `AgentCore::Gateway::"${props.gatewayArn}"`;
+  const action = (name: string) => `AgentCore::Action::"workops___${name}"`;
+  const actions = (names: string[]) => names.map(action).join(', ');
+  const harness = `principal.hasTag("client_id") && principal.getTag("client_id") == "${props.harnessClientId}"`;
+
+  // ロールごとのツールの許可です。
+  const roles = [
+    { name: 'viewer', names: tools.viewer, condition: 'principal.hasTag("app_role")', exception: undefined },
+    {
+      name: 'editor',
+      names: tools.editor,
+      condition: 'principal.hasTag("app_role") && (principal.getTag("app_role") == "editor" || principal.getTag("app_role") == "manager")',
+      exception: harness,
+    },
+    {
+      name: 'manager',
+      names: tools.manager,
+      condition: 'principal.hasTag("app_role") && principal.getTag("app_role") == "manager"',
+      exception: harness,
+    },
+  ].map(({ name, names, condition, exception }) => ({
+    name,
+    guardrail: false,
+    statement: `permit(principal is AgentCore::OAuthUser, action in [${actions(names)}], resource == ${resource}) when { ${condition} }${exception === undefined ? '' : ` unless { ${exception} }`};`,
+  }));
+  const admin = {
+    name: 'admin',
+    guardrail: false,
+    statement: `permit(principal is AgentCore::OAuthUser, action, resource == ${resource}) when { principal.hasTag("app_admin") && principal.getTag("app_admin") == "true" } unless { ${harness} && action in [${actions([...tools.editor, ...tools.manager])}] };`,
+  };
+
+  // 他の利用者が書いた自由記述を返す読み取りツールの結果に、攻撃の文が入っていないかを調べ、攻撃と判定した結果を AI に渡しません。
+  // PromptAttack の maxConfidenceScore() は評価で型の誤りになるため、分類ごとに点数を読みます。
+  const attack = (category: string) =>
+    `BedrockGuardrails::PromptAttack(["${category}"], ["$.result.content[*].text"])["${category}"].confidenceScore.greaterThan(decimal("${props.attackThreshold}"))`;
+  const attacks = freeTextTools.map((name) => ({
+    name: `tool-result-attack-${name}`,
+    guardrail: true,
+    statement: [
+      `suppressOutput(principal, action == ${action(name)}, resource == ${resource})`,
+      'when guardrails {',
+      `  ${attack('PROMPT_INJECTION')} ||`,
+      `  ${attack('JAILBREAK')}`,
+      '};',
+    ].join('\n'),
+  }));
+
+  return [...roles, admin, ...attacks];
+}
+
+// Gateway のツールの呼び出しを評価するポリシーを作ります。ポリシーの名前はアカウントで一意のため、L2 が付ける一意の名前にします。
+// ポリシーはツールの定義で検証されるため、Gateway がターゲットからツールの定義を読んだあとに作ります。
+// ガードレールの条件は L2 で書けないため、ガードレールのポリシーは L1 で書きます。
 export function createPolicies(props: {
   stack: Stack;
   policyEngine: PolicyEngine;
   gateway: Gateway;
   target: IDependable;
+  // Harness 用の交換のクライアントの ID
+  harnessClientId: string;
 }) {
   const { stack, policyEngine, target } = props;
-  const resource = `AgentCore::Gateway::"${props.gateway.gatewayArn}"`;
-  const actions = (names: string[]) => names.map((name) => `AgentCore::Action::"workops___${name}"`).join(', ');
-
-  // ロールごとのツールの許可です。
-  const roles = [
-    { role: 'viewer', names: tools.viewer, condition: 'principal.hasTag("app_role")' },
-    {
-      role: 'editor',
-      names: tools.editor,
-      condition: 'principal.hasTag("app_role") && (principal.getTag("app_role") == "editor" || principal.getTag("app_role") == "manager")',
-    },
-    { role: 'manager', names: tools.manager, condition: 'principal.hasTag("app_role") && principal.getTag("app_role") == "manager"' },
-  ];
-  for (const { role, names, condition } of roles) {
-    const policy = new Policy(stack, `Policy-${role}`, {
-      policyEngine,
-      statement: PolicyStatement.fromCedar(
-        `permit(principal is AgentCore::OAuthUser, action in [${actions(names)}], resource == ${resource}) when { ${condition} };`,
-      ),
-    });
+  assert(attackThreshold !== undefined, '環境変数 ATTACK_THRESHOLD に、プロンプト攻撃の検知の閾値（0〜1）を指定してください。');
+  const statements = policyStatements({ gatewayArn: props.gateway.gatewayArn, harnessClientId: props.harnessClientId, attackThreshold });
+  for (const { name, guardrail, statement } of statements) {
+    if (guardrail) {
+      const policy: CfnPolicy = new CfnPolicy(stack, `Policy-${name}`, {
+        // L2 と同じ付け方の一意の名前です。
+        name: Lazy.string({ produce: () => Names.uniqueResourceName(policy, { maxLength: 48 }) }),
+        policyEngineId: policyEngine.policyEngineId,
+        definition: { policy: { statement } },
+        validationMode: 'IGNORE_ALL_FINDINGS',
+        enforcementMode: 'ACTIVE',
+      });
+      policy.node.addDependency(target);
+      continue;
+    }
+    const policy = new Policy(stack, `Policy-${name}`, { policyEngine, statement: PolicyStatement.fromCedar(statement) });
     policy.node.addDependency(target);
   }
-  const admin = new Policy(stack, 'Policy-admin', {
-    policyEngine,
-    statement: PolicyStatement.fromCedar(
-      `permit(principal is AgentCore::OAuthUser, action, resource == ${resource}) when { principal.hasTag("app_admin") && principal.getTag("app_admin") == "true" };`,
-    ),
-  });
-  admin.node.addDependency(target);
-
-  // 他の利用者が書いた自由記述を返す読み取りツールの結果に、攻撃の文が入っていないかを調べます。
-  // ガードレールの条件は L2 で書けないため、L1 で書きます。
-  // 誤検知と信頼度を見て閾値を決めるまでは、止めずに記録だけします。
-  const attackDetection: CfnPolicy = new CfnPolicy(stack, 'Policy-tool-result-attack', {
-    // L2 と同じ付け方の一意の名前です。
-    name: Lazy.string({ produce: () => Names.uniqueResourceName(attackDetection, { maxLength: 48 }) }),
-    policyEngineId: policyEngine.policyEngineId,
-    definition: {
-      policy: {
-        statement: [
-          `suppressOutput(principal, action in [${actions(freeTextTools)}], resource == ${resource})`,
-          'when guardrails {',
-          '  BedrockGuardrails::PromptAttack(["PROMPT_INJECTION", "JAILBREAK"], ["$.result.content[*].text"])',
-          '    .maxConfidenceScore().greaterThan(decimal("0.4"))',
-          '};',
-        ].join('\n'),
-      },
-    },
-    validationMode: 'IGNORE_ALL_FINDINGS',
-    enforcementMode: 'LOG_ONLY',
-  });
-  attackDetection.node.addDependency(target);
 }

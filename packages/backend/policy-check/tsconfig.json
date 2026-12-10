@@ -1,0 +1,4 @@
+{
+  "extends": "../amplify/tsconfig.json",
+  "include": ["*.ts", "../../mcp-server/src/env.d.ts"]
+}

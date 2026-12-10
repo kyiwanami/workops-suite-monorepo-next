@@ -18,9 +18,6 @@ export const mcpClientProviders = [
     urls: [
       // Codex
       'https://chatgpt.com/oauth/codex/client.json',
-      // ChatGPT（コールバックごとの URL と、共通の URL）
-      'https://chatgpt.com/oauth/*/client.json',
-      'https://chatgpt.com/oauth/client.json',
     ],
     callbackUrls: [],
   },

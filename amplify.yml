@@ -11,6 +11,10 @@ applications:
             - npm ci --cache .npm --prefer-offline
         build:
           commands:
+            # Gateway のポリシーの文を、AgentCore Policy の公式の検証スクリプトで検証します。スクリプトは Python 3.10 以上で動きます。
+            - pyenv global 3.11
+            - python3 -m pip install --user -r packages/backend/policy-check/requirements.txt
+            - npm run policy-check --workspace=@workops/backend
             # 共有のユーザープール・ログイン画面のドメイン・Aurora をデプロイします。
             - npm --node-options=--conditions=cdk exec --workspace=@workops/backend -- ampx pipeline-deploy --branch $AWS_BRANCH --app-id $AWS_APP_ID
             # 共有バックエンドには画面がないため、空のページを配置します。

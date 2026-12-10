@@ -25,18 +25,24 @@ const systemPrompt = [
 
 // チャットの経路です。会話の記録、利用者の入力の検査、Gateway 用のトークンの交換、AIの実行の仕組み（Harness）を作ります。
 // チャットのAPIは、チャットのスコープと、利用者のトークンだけに入る principal_type で受け付けます。
-// Harness は、BFF が交換用のクライアントで交換したトークンだけを受け付けます。
+// Harness は、BFF が交換用のクライアントで交換したトークンだけを受け付け、Gateway へは Harness 用の交換のクライアントで交換して呼びます。
 export function createChatBackend(props: {
   stack: Stack;
   userPool: UserPool;
   gateway: Gateway;
   tokenExchangeClient: UserPoolClient;
   tokenExchangeSecret: Secret;
+  harnessTokenExchangeClient: UserPoolClient;
+  harnessTokenExchangeSecret: Secret;
   chatFunction: IFunction;
   // チャットのスコープの名前（workops/chat）
   chatScope: string;
+  // Gateway の公開の URL。交換したトークンの aud に入れます。
+  gatewayPublicUrl: string;
+  // Gateway のスコープの名前（<公開の URL>/invoke）
+  gatewayScope: string;
 }) {
-  const { stack, userPool, gateway, chatScope } = props;
+  const { stack, userPool, gateway, chatScope, gatewayPublicUrl, gatewayScope } = props;
   const discoveryUrl = `https://cognito-idp.${stack.region}.amazonaws.com/${userPool.userPoolId}/.well-known/openid-configuration`;
 
   // 会話の記録です。長期の記憶は使わず、30日で消します。
@@ -57,21 +63,30 @@ export function createChatBackend(props: {
   });
   const guardrailVersion = new CfnGuardrailVersion(stack, 'ChatGuardrailVersion', { guardrailIdentifier: guardrail.attrGuardrailId });
 
-  // 利用者のトークンを、Gateway 用のトークンに交換する認証情報プロバイダーです。利用者になりすます形で交換します。
+  // トークンを交換する認証情報プロバイダーを作ります。利用者になりすます形で交換します。
   // 交換用のクライアントのシークレットは、Secrets Manager から読ませます。
-  const credentialProvider = new OAuth2CredentialProvider(stack, 'ChatCredentialProvider', {
-    credentialProviderVendor: 'CustomOauth2',
-    oauth2ProviderConfigInput: {
-      customOauth2ProviderConfig: {
-        oauthDiscovery: { discoveryUrl },
-        clientId: props.tokenExchangeClient.userPoolClientId,
-        clientSecretSource: 'EXTERNAL',
-        clientSecretConfig: { secretId: props.tokenExchangeSecret.secretArn, jsonKey: 'clientSecret' },
-        clientAuthenticationMethod: 'CLIENT_SECRET_BASIC',
-        onBehalfOfTokenExchangeConfig: { grantType: 'TOKEN_EXCHANGE', tokenExchangeGrantTypeConfig: { actorTokenContent: 'NONE' } },
+  const exchangeProvider = (id: string, client: UserPoolClient, secret: Secret) =>
+    new OAuth2CredentialProvider(stack, id, {
+      credentialProviderVendor: 'CustomOauth2',
+      oauth2ProviderConfigInput: {
+        customOauth2ProviderConfig: {
+          oauthDiscovery: { discoveryUrl },
+          clientId: client.userPoolClientId,
+          clientSecretSource: 'EXTERNAL',
+          clientSecretConfig: { secretId: secret.secretArn, jsonKey: 'clientSecret' },
+          clientAuthenticationMethod: 'CLIENT_SECRET_BASIC',
+          onBehalfOfTokenExchangeConfig: { grantType: 'TOKEN_EXCHANGE', tokenExchangeGrantTypeConfig: { actorTokenContent: 'NONE' } },
+        },
       },
-    },
-  });
+    });
+  // BFF が、利用者のトークンを Harness 用と Gateway 用のトークンに交換するプロバイダーです。
+  const credentialProvider = exchangeProvider('ChatCredentialProvider', props.tokenExchangeClient, props.tokenExchangeSecret);
+  // Harness が、BFF から受け取ったトークンを Gateway 用のトークンに交換するプロバイダーです。
+  const harnessCredentialProvider = exchangeProvider(
+    'ChatHarnessCredentialProvider',
+    props.harnessTokenExchangeClient,
+    props.harnessTokenExchangeSecret,
+  );
 
   // BFF が Gateway 用のトークンを交換するときに名乗るワークロードIDです。
   const workloadIdentity = new WorkloadIdentity(stack, 'ChatWorkloadIdentity');
@@ -128,8 +143,8 @@ export function createChatBackend(props: {
       resources: [arn('bedrock-agentcore', 'workload-identity-directory/default'), harnessWorkload],
     }),
   );
-  credentialProvider.grant(role, 'bedrock-agentcore:GetResourceOauth2Token');
-  props.tokenExchangeSecret.grantRead(role);
+  harnessCredentialProvider.grant(role, 'bedrock-agentcore:GetResourceOauth2Token');
+  props.harnessTokenExchangeSecret.grantRead(role);
   memory.grant(
     role,
     'bedrock-agentcore:CreateEvent',
@@ -153,10 +168,10 @@ export function createChatBackend(props: {
             gatewayArn: gateway.gatewayArn,
             outboundAuth: {
               oauth: {
-                providerArn: credentialProvider.credentialProviderArn,
-                scopes: [chatScope],
+                providerArn: harnessCredentialProvider.credentialProviderArn,
+                scopes: [gatewayScope],
                 grantType: 'TOKEN_EXCHANGE',
-                customParameters: { subject_token_type: 'urn:ietf:params:oauth:token-type:access_token' },
+                customParameters: { subject_token_type: 'urn:ietf:params:oauth:token-type:access_token', resource: gatewayPublicUrl },
               },
             },
           },
@@ -241,5 +256,5 @@ export function createChatBackend(props: {
     api.addGatewayResponse(`ChatApi${type.responseType}`, { type, responseHeaders: { 'Access-Control-Allow-Origin': "'*'" } });
   }
 
-  return { memory, guardrail, guardrailVersion, credentialProvider, workloadIdentity, harness, idleRuntimeSessionTimeout, api };
+  return { memory, guardrail, guardrailVersion, credentialProvider, harnessCredentialProvider, workloadIdentity, harness, idleRuntimeSessionTimeout, api };
 }

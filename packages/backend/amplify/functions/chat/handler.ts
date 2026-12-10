@@ -27,7 +27,7 @@ import type { APIGatewayProxyWithCognitoAuthorizerEvent } from 'aws-lambda';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { validator } from 'hono/validator';
-import { connectGateway, exchangeToken, listGatewayTools } from './gateway';
+import { connectGateway, exchangeForGateway, exchangeForHarness, listGatewayTools } from './gateway';
 import { readNames, readTarget } from './cards';
 import { createHarnessModel } from './harness';
 import { type ChatMessage, listConversations, listEvents, pendingToolUses, sessionId, toMessages, toUIMessages } from './memory';
@@ -89,7 +89,7 @@ app.get('/conversations', async (c) => c.json({ conversations: await listConvers
 
 // 会話の履歴です。ツールの名前を表示名にするため、利用者として Gateway のツールの一覧を取ります。
 app.get('/conversations/:conversationId', async (c) => {
-  const gateway = await connectGateway(await exchangeToken(c.get('userToken')));
+  const gateway = await connectGateway(await exchangeForGateway(c.get('userToken')));
   try {
     const { readTools, tools } = await listGatewayTools(gateway);
     const metadata = new Map(Object.entries(tools).flatMap(([name, tool]) => (tool.metadata === undefined ? [] : [[name, tool.metadata]])));
@@ -263,10 +263,10 @@ function isExpired(events: Event[]) {
   return Date.now() - lastEventAt.getTime() > Number(env.HARNESS_IDLE_TIMEOUT) * 1000;
 }
 
-// Harness を呼ぶ準備です。利用者のトークンを交換し、利用者として Gateway に接続して、呼べるツールを取ります。
+// Harness を呼ぶ準備です。利用者のトークンを Harness 用と Gateway 用に交換し、利用者として Gateway に接続して、呼べるツールを取ります。
 async function prepare(userToken: string) {
-  const token = await exchangeToken(userToken);
-  const gateway = await connectGateway(token);
+  const [token, gatewayToken] = await Promise.all([exchangeForHarness(userToken), exchangeForGateway(userToken)]);
+  const gateway = await connectGateway(gatewayToken);
   try {
     return { token, gateway, ...(await listGatewayTools(gateway)) };
   } catch (error) {

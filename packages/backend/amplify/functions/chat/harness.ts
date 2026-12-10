@@ -60,7 +60,7 @@ function mapFinishReason(stopReason: HarnessStopReason | undefined): LanguageMod
 // ツールの結果の部品を、1つの文にします。Harness のストリームの結果と、Memory の履歴の結果で使います。
 export const contentText = (content: HarnessToolResultContentBlock[]) => content.map((item) => item.text ?? JSON.stringify(item.json)).join('');
 
-// Gateway のツールです。Harness が、受け取ったトークンを交換して Gateway を呼びます。
+// Gateway のツールです。Harness が、受け取ったトークンを Harness 用の交換のクライアントで交換して Gateway を呼びます。
 const gatewayTool: HarnessTool = {
   type: HarnessToolType.AGENTCORE_GATEWAY,
   name: 'gw',
@@ -69,10 +69,10 @@ const gatewayTool: HarnessTool = {
       gatewayArn: env.GATEWAY_ARN,
       outboundAuth: {
         oauth: {
-          providerArn: env.CREDENTIAL_PROVIDER_ARN,
-          scopes: ['workops/chat'],
+          providerArn: env.HARNESS_CREDENTIAL_PROVIDER_ARN,
+          scopes: [env.GATEWAY_SCOPE],
           grantType: 'TOKEN_EXCHANGE',
-          customParameters: { subject_token_type: 'urn:ietf:params:oauth:token-type:access_token' },
+          customParameters: { subject_token_type: 'urn:ietf:params:oauth:token-type:access_token', resource: env.GATEWAY_PUBLIC_URL },
         },
       },
     },

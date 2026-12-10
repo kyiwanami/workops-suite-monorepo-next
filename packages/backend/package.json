@@ -7,7 +7,8 @@
   },
   "scripts": {
     "sandbox": "ampx sandbox",
-    "typecheck": "tsc --project amplify/tsconfig.json --noEmit"
+    "typecheck": "tsc --project amplify/tsconfig.json --noEmit && tsc --project policy-check/tsconfig.json --noEmit",
+    "policy-check": "tsx policy-check/check.ts"
   },
   "devDependencies": {
     "@ai-sdk/mcp": "2.0.106",
@@ -32,6 +33,7 @@
     "constructs": "10.8.1",
     "esbuild": "0.28.2",
     "hono": "4.13.22",
+    "tsx": "4.19.4",
     "zod": "4.6.7"
   },
   "dependencies": {
