@@ -33,7 +33,7 @@ import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from 'aws-cdk-lib/custom-resources';
 import domainPackage from '../../domain/package.json';
 import { buildSync } from 'esbuild';
-import { mcpClientProviders } from './mcp-clients';
+import { mcpClientProviders, preRegisteredClientProviders } from './mcp-clients';
 import { createAlarms } from './alarms';
 import { createChatBackend } from './chat';
 import { createPolicies } from './policies';
@@ -74,24 +74,34 @@ export function createAiBackend(props: {
   });
   const gatewayOAuthScope = OAuthScope.resourceServer(gatewayResourceServer, gatewayScope);
 
-  // 外部のMCPクライアントが、自分でアプリクライアントを登録できるようにします（動的クライアント登録）。
-  // メタデータ文書で名乗れないクライアント（ChatGPT・Codex・Claude の Web とデスクトップ）は、この登録でログインします。
-  // 登録はトークンなしで受け付け、認可コードのフローだけを許します。登録したクライアントが要求できるスコープは、Gateway のスコープだけです。
-  // スコープを送らずに登録するクライアント（ChatGPT）のために、登録のあとで Gateway を呼ぶスコープを足します（backend.ts）。
-  // aws-cdk-lib にこの設定の型がないため、CloudFormation のプロパティを直接書きます。
-  // ユーザープールがリソースサーバーを参照すると循環するため、スコープは公開の URL とスコープ名から組み立てます。
-  const userPoolResource = userPool.node.defaultChild;
-  assert(userPoolResource instanceof CfnUserPool);
-  userPoolResource.addPropertyOverride('DcrConfiguration', {
-    EnableStatus: 'Enabled',
-    OpenDcrEnabled: true,
-    AllowedScopes: [`${publicUrl}/${gatewayScope.scopeName}`],
-  });
+  // 外部のMCPクライアントは、MCP の仕様（2026-07-28）が優先する順に、事前登録・メタデータ文書・動的クライアント登録のいずれかでアプリクライアントを決めます。
+  // どの種類のクライアントも、認可コードのフローで、接続先の Gateway の URL を resource として要求します。Cognito はその URL を aud に入れたトークンを発行します。
 
-  // メタデータ文書で名乗る外部のMCPクライアント（Claude Code など）がログインするクライアントです。
-  // クライアントは自分のメタデータ文書の URL を ID として名乗り、戻り先はその文書の redirect_uris から取られます。
+  // 事前登録：組織の管理者が、提供元の管理画面にクライアント ID とシークレットを入力するクライアントです（Gemini・Microsoft 365 Copilot）。
+  // 提供元ごとにシークレットのあるアプリクライアントを作り、戻り先には提供元が決めた固定の URL を登録します。
+  // スコープは、動的クライアント登録のクライアントと同じ openid・email・Gateway のスコープです。
+  // resource は、管理画面の認可の URL に Gateway の公開の URL を足して要求させます。
+  for (const provider of preRegisteredClientProviders) {
+    const client = userPool.addClient(`${provider.name}Client`, {
+      generateSecret: true,
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [OAuthScope.OPENID, OAuthScope.EMAIL, gatewayOAuthScope],
+        callbackUrls: [provider.callbackUrl],
+      },
+      preventUserExistenceErrors: true,
+    });
+    // ログイン画面に、Cognito の標準のスタイルを割り当てます。
+    new CfnManagedLoginBranding(userPoolStack, `${provider.name}ClientLoginBranding`, {
+      userPoolId: userPool.userPoolId,
+      clientId: client.userPoolClientId,
+      useCognitoProvidedValues: true,
+    });
+  }
+
+  // メタデータ文書：自分のメタデータ文書の URL を ID として名乗るクライアントです（Claude Code など）。
+  // 名乗りを認めるクライアントは、すべてこのアプリクライアントでログインし、戻り先はその文書の redirect_uris から取られます。
   // 認可コードのフローには戻り先の登録が要るため、手元で動くクライアントの戻り先（任意のポート）を登録します。
-  // クライアントは接続先の Gateway の URL を resource として要求し、Cognito はその URL を aud に入れたトークンを発行します。
   const mcpClient = userPool.addClient('McpClient', {
     generateSecret: false,
     oAuth: {
@@ -103,14 +113,14 @@ export function createAiBackend(props: {
     preventUserExistenceErrors: true,
   });
 
-  // 外部のMCPクライアント用のクライアントのログイン画面に、Cognito の標準のスタイルを割り当てます。
+  // メタデータ文書で名乗るクライアントのログイン画面に、Cognito の標準のスタイルを割り当てます。
   new CfnManagedLoginBranding(userPoolStack, 'McpClientLoginBranding', {
     userPoolId: userPool.userPoolId,
     clientId: mcpClient.userPoolClientId,
     useCognitoProvidedValues: true,
   });
 
-  // メタデータ文書で名乗ることを認める MCP クライアントを、提供元ごとに外部のMCPクライアント用のクライアントへ紐づけます。
+  // メタデータ文書で名乗ることを認める MCP クライアントを、提供元ごとにメタデータ文書のアプリクライアントへ紐づけます。
   // aws-cdk-lib にこのリソースの型がないため、CloudFormation のリソースを直接書きます。
   // クライアント側の文書の変更に早く追従するため、文書を保持する時間は最小の1日にします。
   // Cognito はユーザープールのドメインとポリシーの変更を同時に1件しか受け付けないため、ドメインのあとに1つずつ作ります。
@@ -129,6 +139,19 @@ export function createAiBackend(props: {
     policy.node.addDependency(previous);
     previous = policy;
   }
+
+  // 動的クライアント登録：事前登録もメタデータ文書も使わないクライアントが、自分でアプリクライアントを登録します（ChatGPT など）。
+  // 登録はトークンなしで受け付け、認可コードのフローだけを許します。登録したクライアントが要求できるスコープは、Gateway のスコープだけです。
+  // スコープを送らずに登録するクライアント（ChatGPT）のために、登録のあとで Gateway を呼ぶスコープを足します（backend.ts）。
+  // aws-cdk-lib にこの設定の型がないため、CloudFormation のプロパティを直接書きます。
+  // ユーザープールがリソースサーバーを参照すると循環するため、スコープは公開の URL とスコープ名から組み立てます。
+  const userPoolResource = userPool.node.defaultChild;
+  assert(userPoolResource instanceof CfnUserPool);
+  userPoolResource.addPropertyOverride('DcrConfiguration', {
+    EnableStatus: 'Enabled',
+    OpenDcrEnabled: true,
+    AllowedScopes: [`${publicUrl}/${gatewayScope.scopeName}`],
+  });
 
   // チャットの経路で、BFF が Webアプリのトークンを Harness 用と Gateway 用のトークンに交換するクライアントです。
   // 交換で発行できるのは元のトークンにあるスコープだけのため、Webアプリと同じチャットと Gateway のスコープを持たせます。
