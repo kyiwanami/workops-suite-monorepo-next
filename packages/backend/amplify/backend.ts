@@ -132,6 +132,9 @@ new Rule(stack, 'ClientRegistrationRule', {
   targets: [new LambdaFunction(app.clientRegistration.resources.lambda)],
 });
 
+// スコープを求めずに認可を要求する動的クライアント登録のクライアント（Microsoft 365 Copilot）のトークンに、Gateway のスコープを足します。
+app.preTokenGeneration.addEnvironment('GATEWAY_SCOPE', ai.gatewayScopeName);
+
 // チャットのAPIの処理が読む値です。
 for (const [name, value] of Object.entries({
   ...ai.chat.environment,

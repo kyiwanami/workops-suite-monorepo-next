@@ -145,12 +145,13 @@ export function createAiBackend(props: {
   // スコープを送らずに登録するクライアント（ChatGPT）のために、登録のあとで Gateway を呼ぶスコープを足します（backend.ts）。
   // aws-cdk-lib にこの設定の型がないため、CloudFormation のプロパティを直接書きます。
   // ユーザープールがリソースサーバーを参照すると循環するため、スコープは公開の URL とスコープ名から組み立てます。
+  const gatewayScopeName = `${publicUrl}/${gatewayScope.scopeName}`;
   const userPoolResource = userPool.node.defaultChild;
   assert(userPoolResource instanceof CfnUserPool);
   userPoolResource.addPropertyOverride('DcrConfiguration', {
     EnableStatus: 'Enabled',
     OpenDcrEnabled: true,
-    AllowedScopes: [`${publicUrl}/${gatewayScope.scopeName}`],
+    AllowedScopes: [gatewayScopeName],
   });
 
   // チャットの経路で、BFF が Webアプリのトークンを Harness 用と Gateway 用のトークンに交換するクライアントです。
@@ -415,6 +416,8 @@ export function createAiBackend(props: {
   return {
     gatewayUrl: publicUrl,
     gatewayScope: gatewayOAuthScope.scopeName,
+    // ユーザープールの側（トークン生成前の関数）が参照しても循環しない、Gateway のスコープです。
+    gatewayScopeName,
     chat: {
       apiUrl: chat.api.url,
       environment: {
