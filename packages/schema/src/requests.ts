@@ -36,20 +36,24 @@ export const requestTab = z.enum(['all', 'approve', 'mine']);
 export const requestPeriod = z.enum(['thisMonth', 'lastMonth', 'all']);
 
 // 申請の一覧の検索条件です。画面ではURLのクエリ文字列から作ります。
+// 絞り込みの条件は省くことができ、省いた条件は null として扱います。
 export const requestConditionsSchema = z.object({
   tab: requestTab.meta({ description: 'all：すべて、approve：自分が承認するもの（承認者以上）、mine：自分の申請' }),
   q: z
     .string()
     .nullable()
+    .default(null)
     .meta({ description: '件名、または申請者の名前・メールの部分一致' }),
   type: z
     .uuid()
     .nullable()
+    .default(null)
     .meta({ description: '申請種別のID' }),
   period: requestPeriod.meta({ description: '作成日時の期間。thisMonth：今月、lastMonth：先月、all：すべて' }),
   department: z
     .uuid()
     .nullable()
+    .default(null)
     .meta({ description: '部署のID。全体管理者だけに効く' }),
   page: z
     .number()

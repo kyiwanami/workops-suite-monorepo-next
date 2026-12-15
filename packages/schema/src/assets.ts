@@ -26,19 +26,23 @@ export const assetSchema = z.object({
 });
 
 // 資産の一覧の検索条件です。画面ではURLのクエリ文字列から作ります。
+// 絞り込みの条件は省くことができ、省いた条件は null として扱います。
 export const assetConditionsSchema = z.object({
   q: z
     .string()
     .nullable()
+    .default(null)
     .meta({ description: '資産の名称、または担当者の名前・メールの部分一致' }),
-  status: assetStatus.nullable(),
+  status: assetStatus.nullable().default(null),
   type: z
     .uuid()
     .nullable()
+    .default(null)
     .meta({ description: '資産種別のID' }),
   department: z
     .uuid()
     .nullable()
+    .default(null)
     .meta({ description: '部署のID。全体管理者だけに効く' }),
   page: z
     .number()
@@ -141,12 +145,13 @@ export const memberSchema = z.object({
 // 資産の担当者に選べる、部署の有効な利用者の一覧です。全体管理者はすべての部署、それ以外は自部署の利用者です。
 export const membersSchema = z.object({ members: z.array(memberSchema) });
 
-// 担当者の候補の検索条件です。
+// 担当者の候補の検索条件です。条件を省くと、すべての候補です。
 export const memberConditionsSchema = z.object({
   q: z
     .string()
     .nullable()
-    .meta({ description: '利用者の名前・メールの部分一致。すべての候補なら null' }),
+    .default(null)
+    .meta({ description: '利用者の名前・メールの部分一致。省くとすべての候補' }),
 });
 
 // 資産の一覧・詳細・選択肢・状態・担当者の候補の型です。

@@ -82,7 +82,7 @@ export function createServer() {
     'list-assets',
     {
       title: '資産の一覧',
-      description: '資産を検索します。全体管理者以外は自部署の資産だけが対象です。1ページは20件で、使わない条件は null にします。',
+      description: '資産を検索します。全体管理者以外は自部署の資産だけが対象です。1ページは20件で、使わない条件は省きます。',
       inputSchema: assetConditionsSchema,
       outputSchema: assetListSchema,
       annotations: read,
@@ -188,7 +188,7 @@ export function createServer() {
     'list-requests',
     {
       title: '申請の一覧',
-      description: '申請を検索します。全体管理者以外は自部署の申請だけが対象です。1ページは20件で、使わない条件は null にします。',
+      description: '申請を検索します。全体管理者以外は自部署の申請だけが対象です。1ページは20件で、使わない条件は省きます。',
       inputSchema: requestConditionsSchema,
       outputSchema: requestListSchema,
       annotations: read,
