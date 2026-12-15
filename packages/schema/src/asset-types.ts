@@ -14,7 +14,8 @@ export const assetTypeSchema = z.object({
   description: z
     .string()
     .nullable()
-    .meta({ title: '説明', description: '資産種別の説明' }),
+    .meta({ title: '説明', description: '資産種別の説明。省くと説明なし' })
+    .default(null),
   sortOrder: z
     .number({ error: '表示順は整数で入力してください。' })
     .int('表示順は整数で入力してください。')

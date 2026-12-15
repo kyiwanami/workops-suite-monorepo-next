@@ -157,7 +157,7 @@ export function AssetForm({
               render={({ field, fieldState }) => (
                 <AssigneeField
                   members={members.filter((member) => member.departmentId === selectedDepartmentId)}
-                  value={field.value}
+                  value={field.value ?? null}
                   onChange={field.onChange}
                   fieldState={fieldState}
                 />

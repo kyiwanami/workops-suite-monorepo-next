@@ -1,24 +1,30 @@
 import { z } from 'zod';
 
+// 申請の説明です。任意で、未入力は null です。
+const requestDescription = z
+  .string()
+  .nullable()
+  .meta({ title: '説明', description: '申請の説明。省くと説明なし' });
+
+// 申請の金額です。任意の整数で、未入力は null です。
+const requestAmount = z
+  .number({ error: '金額は整数で入力してください。' })
+  .int('金額は整数で入力してください。')
+  .nullable()
+  .meta({ title: '金額', description: '金額（円）。省くと金額なし' });
+
 // 申請の作成・編集の入力です。画面とサーバーの両方で検証します。title は画面の項目名で、AIの確認カードに使います。
-// 種別は未選択の空から選ぶため、選んだかどうかで検証します。金額は任意の整数で、未入力は null です。
+// 種別は未選択の空から選ぶため、選んだかどうかで検証します。説明と金額は省くことができ、省いたときは null です。
 export const requestSchema = z.object({
   title: z
     .string()
     .min(1, '件名を入力してください。')
     .meta({ title: '件名', description: '申請の件名' }),
-  description: z
-    .string()
-    .nullable()
-    .meta({ title: '説明', description: '申請の説明' }),
+  description: requestDescription.default(null),
   requestTypeId: z
     .uuid('申請種別を選んでください。')
     .meta({ title: '申請種別', description: '申請種別のID。有効な種別だけを選べる' }),
-  amount: z
-    .number({ error: '金額は整数で入力してください。' })
-    .int('金額は整数で入力してください。')
-    .nullable()
-    .meta({ title: '金額', description: '金額（円）。なければ null' }),
+  amount: requestAmount.default(null),
 });
 
 // 却下・差戻しの理由の入力です。
@@ -198,8 +204,8 @@ export const requestIdSchema = z.object({
   requestId: z.uuid().meta({ title: '申請', description: '申請のID' }),
 });
 
-// 申請の編集で変える内容です。渡した項目だけを変えます。
-export const requestChangesSchema = requestSchema.partial();
+// 申請の編集で変える内容です。渡した項目だけを変えます。省いた項目を null にしないため、説明と金額は既定値のない項目にします。
+export const requestChangesSchema = requestSchema.extend({ description: requestDescription, amount: requestAmount }).partial();
 
 // 申請の編集の入力です。対象の申請と、変える項目だけです。
 export const requestUpdateSchema = requestChangesSchema.extend(requestIdSchema.shape);

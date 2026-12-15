@@ -5,18 +5,21 @@ export const assetStatus = z
   .enum(['inStock', 'lent', 'inRepair', 'disposed'])
   .meta({ title: '状態', description: '資産の状態' });
 
+// 資産の担当者です。未割当は null です。
+const assetAssignee = z
+  .string()
+  .nullable()
+  .meta({ title: '担当者', description: '担当者の利用者識別子。未割当なら null' });
+
 // 資産の登録・編集の入力です。画面とサーバーの両方で検証します。title は画面の項目名で、AIの確認カードに使います。
-// 部署と種別は未選択の空から選ぶため、選んだかどうかで検証します。担当者が未設定なら未割当です。
+// 部署と種別は未選択の空から選ぶため、選んだかどうかで検証します。担当者は省くことができ、省いたときは未割当です。
 export const assetSchema = z.object({
   name: z
     .string()
     .min(1, '名称を入力してください。')
     .meta({ title: '名称', description: '資産の名称' }),
   status: assetStatus,
-  assigneeSub: z
-    .string()
-    .nullable()
-    .meta({ title: '担当者', description: '担当者の利用者識別子。未割当なら null' }),
+  assigneeSub: assetAssignee.default(null),
   departmentId: z
     .uuid('部署を選んでください。')
     .meta({ title: '部署', description: '部署のID。全体管理者以外は自部署に登録される' }),
@@ -116,8 +119,8 @@ export const assetIdSchema = z.object({
   assetId: z.uuid().meta({ title: '資産', description: '資産のID' }),
 });
 
-// 資産の編集で変える内容です。渡した項目だけを変えます。部署は変えません。
-export const assetChangesSchema = assetSchema.omit({ departmentId: true }).partial();
+// 資産の編集で変える内容です。渡した項目だけを変えます。部署は変えません。省いた担当者を未割当にしないため、担当者は既定値のない項目にします。
+export const assetChangesSchema = assetSchema.omit({ departmentId: true }).extend({ assigneeSub: assetAssignee }).partial();
 
 // 資産の編集の入力です。対象の資産と、変える項目だけです。
 export const assetUpdateSchema = assetChangesSchema.extend(assetIdSchema.shape);
