@@ -4,6 +4,7 @@ import { CfnPolicy, type Gateway, Policy, type PolicyEngine, PolicyStatement } f
 import type { IDependable } from 'constructs';
 
 // ツールの結果を攻撃と判定する、プロンプト攻撃の検知の信頼度の閾値です。デプロイのときの環境変数で指定します。この値を超えた結果を AI に渡しません。
+// Hosting では Amplify のアプリの環境変数で指定します。sandbox は、起動するシェルで同じ値を設定してから起動します（例：$env:ATTACK_THRESHOLD='0.8'）。
 const attackThreshold = process.env.ATTACK_THRESHOLD;
 
 // ロールごとに使えるツールです。業務の処理が求めるロールに合わせます。全体管理者はすべてのツールを使えます。
