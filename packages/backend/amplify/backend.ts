@@ -54,14 +54,16 @@ const resourceServer = userPool.addResourceServer('ResourceServer', {
 });
 
 // トークンを作る前に、利用者のロールと全体管理者区分をアクセストークンに入れます。所属は共有の Aurora から読みます。
+// マシン間の認可のトークンからチャットのスコープを外すため、マシン間の認可でも呼ばれる版にします。
 app.preTokenGeneration.addEnvironment('DATABASE_NAME', database.databaseName);
 app.preTokenGeneration.addEnvironment('SECRET_ARN', database.secretArn);
 app.preTokenGeneration.addEnvironment('CLUSTER_ARN', database.cluster.clusterArn);
+app.preTokenGeneration.addEnvironment('CHAT_SCOPE', OAuthScope.resourceServer(resourceServer, chatScope).scopeName);
 database.cluster.grantDataApiAccess(app.preTokenGeneration.resources.lambda);
 userPool.addTrigger(
   UserPoolOperation.PRE_TOKEN_GENERATION_CONFIG,
   app.preTokenGeneration.resources.lambda,
-  LambdaVersion.V2_0,
+  LambdaVersion.V3_0,
 );
 
 // Cognito の利用者の操作（管理コンソールからの操作も含む）を、DB の利用者に反映します。
