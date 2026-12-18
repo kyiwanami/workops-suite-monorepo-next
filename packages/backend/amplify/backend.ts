@@ -48,8 +48,9 @@ const chatScope = new ResourceServerScope({
   scopeName: 'chat',
   scopeDescription: 'チャットAPIと、チャットから業務のツールを呼ぶGateway',
 });
+const resourceServerIdentifier = 'workops';
 const resourceServer = userPool.addResourceServer('ResourceServer', {
-  identifier: 'workops',
+  identifier: resourceServerIdentifier,
   scopes: [chatScope],
 });
 
@@ -58,7 +59,8 @@ const resourceServer = userPool.addResourceServer('ResourceServer', {
 app.preTokenGeneration.addEnvironment('DATABASE_NAME', database.databaseName);
 app.preTokenGeneration.addEnvironment('SECRET_ARN', database.secretArn);
 app.preTokenGeneration.addEnvironment('CLUSTER_ARN', database.cluster.clusterArn);
-app.preTokenGeneration.addEnvironment('CHAT_SCOPE', OAuthScope.resourceServer(resourceServer, chatScope).scopeName);
+// スコープ名は、ユーザープールの資源を参照せずに文字列から作ります。
+app.preTokenGeneration.addEnvironment('CHAT_SCOPE', `${resourceServerIdentifier}/${chatScope.scopeName}`);
 database.cluster.grantDataApiAccess(app.preTokenGeneration.resources.lambda);
 userPool.addTrigger(
   UserPoolOperation.PRE_TOKEN_GENERATION_CONFIG,
