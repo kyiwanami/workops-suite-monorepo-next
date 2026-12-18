@@ -156,13 +156,16 @@ export function createAiBackend(props: {
 
   // チャットの経路で、BFF が Webアプリのトークンを Harness 用と Gateway 用のトークンに交換するクライアントです。
   // 交換で発行できるのは元のトークンにあるスコープだけのため、Webアプリと同じチャットと Gateway のスコープを持たせます。
+  // 交換だけに使い、client credentials は許しません。チャットのスコープを持つトークンは、利用者のトークンを交換したものだけになります。
+  // Cognito は OAuth のフローを持たないクライアントに交換を許さないため、認可コードのフローを持たせます。ログインには使わないため、コールバックはどこにも届かない URL にします。
+  const exchangeOAuth = { flows: { authorizationCodeGrant: true }, callbackUrls: ['https://localhost/unused'] };
   const tokenExchangeClient = userPool.addClient('TokenExchangeClient', {
     generateSecret: true,
-    oAuth: { flows: { clientCredentials: true }, scopes: [props.chatScope, gatewayOAuthScope] },
+    oAuth: { ...exchangeOAuth, scopes: [props.chatScope, gatewayOAuthScope] },
   });
   const tokenExchangeClientResource = tokenExchangeClient.node.defaultChild;
   assert(tokenExchangeClientResource instanceof CfnUserPoolClient);
-  tokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_DELEGATION'];
+  tokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_IMPERSONATION'];
   // 交換用のクライアントのシークレットです。チャットの経路の認証情報プロバイダーが読みます。
   // クライアントと同じスタックに置き、ほかのスタックには ARN だけを渡します。
   const tokenExchangeSecret = new Secret(userPoolStack, 'TokenExchangeClientSecret', {
@@ -173,11 +176,11 @@ export function createAiBackend(props: {
   // Gateway のポリシーは、このクライアントのトークンに書込みのツールを許しません。書込みは、利用者の承認のあとに BFF が実行します。
   const harnessTokenExchangeClient = userPool.addClient('HarnessTokenExchangeClient', {
     generateSecret: true,
-    oAuth: { flows: { clientCredentials: true }, scopes: [gatewayOAuthScope] },
+    oAuth: { ...exchangeOAuth, scopes: [gatewayOAuthScope] },
   });
   const harnessTokenExchangeClientResource = harnessTokenExchangeClient.node.defaultChild;
   assert(harnessTokenExchangeClientResource instanceof CfnUserPoolClient);
-  harnessTokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_DELEGATION'];
+  harnessTokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_IMPERSONATION'];
   // Harness 用の交換のクライアントのシークレットです。Harness の認証情報プロバイダーが読みます。
   const harnessTokenExchangeSecret = new Secret(userPoolStack, 'HarnessTokenExchangeClientSecret', {
     secretObjectValue: { clientSecret: harnessTokenExchangeClient.userPoolClientSecret },

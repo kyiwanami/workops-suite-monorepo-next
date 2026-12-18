@@ -64,7 +64,7 @@ export function createChatBackend(props: {
   const guardrailVersion = new CfnGuardrailVersion(stack, 'ChatGuardrailVersion', { guardrailIdentifier: guardrail.attrGuardrailId });
 
   // トークンを交換する認証情報プロバイダーを作ります。
-  // 交換用のクライアントの client credentials のトークンを中継者として添え、交換したトークンの act にそのクライアントを残します。
+  // 中継者のトークンは添えず、交換用のクライアントのシークレットで認証して交換します。交換したトークンの client_id に、そのクライアントが残ります。
   // 交換用のクライアントのシークレットは、Secrets Manager から読ませます。
   const exchangeProvider = (id: string, client: UserPoolClient, secret: Secret) =>
     new OAuth2CredentialProvider(stack, id, {
@@ -78,7 +78,7 @@ export function createChatBackend(props: {
           clientAuthenticationMethod: 'CLIENT_SECRET_BASIC',
           onBehalfOfTokenExchangeConfig: {
             grantType: 'TOKEN_EXCHANGE',
-            tokenExchangeGrantTypeConfig: { actorTokenContent: 'M2M', actorTokenScopes: [gatewayScope] },
+            tokenExchangeGrantTypeConfig: { actorTokenContent: 'NONE' },
           },
         },
       },
