@@ -30,6 +30,8 @@ export const mcpClientProviders = [
     urls: [
       // Codex
       'https://chatgpt.com/oauth/codex/client.json',
+      // Codex（利用者ごとの ID を経路に入れた URL）
+      'https://chatgpt.com/oauth/codex/*/client.json',
     ],
   },
 ];
