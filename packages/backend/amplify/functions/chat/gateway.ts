@@ -34,8 +34,9 @@ async function exchangeToken(userToken: string, scopes: string[], customParamete
 // Cognito は、宛先を付けた交換では宛先のスコープしか発行しないため、宛先を付けません。
 export const exchangeForHarness = (userToken: string) => exchangeToken(userToken, ['workops/chat', env.GATEWAY_SCOPE], {});
 
-// Gateway を直接呼ぶトークンです。宛先（aud）を Gateway の公開の URL にします。
-export const exchangeForGateway = (userToken: string) => exchangeToken(userToken, [env.GATEWAY_SCOPE], { resource: env.GATEWAY_PUBLIC_URL });
+// Gateway を直接呼ぶトークンです。宛先（aud）を Gateway の公開の URL にします。利用者の承認のあとに書込みのツールを呼ぶため、書込みのスコープも入れます。
+export const exchangeForGateway = (userToken: string) =>
+  exchangeToken(userToken, [env.GATEWAY_SCOPE, env.GATEWAY_WRITE_SCOPE], { resource: env.GATEWAY_PUBLIC_URL });
 
 // Gateway のツールの公開名の接頭辞です。Gateway は、ターゲット名と「___」をツール名の前に付けます。
 // 書込みのツールは、Gateway のツールと名前が重ならないように、接頭辞を外した名前で Harness に渡します。

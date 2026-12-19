@@ -44,44 +44,43 @@ const freeTextTools = ['list-assets', 'get-asset', 'list-asset-types', 'list-req
 
 // Gateway のツールの呼び出しを評価するポリシーの文です。デプロイとポリシーの検証で、同じ文を使います。
 // JWT のクレームは Cedar ではタグになり、L2 の部品では読めないため、Cedar の文で書きます。
-// 書込みのツールは、Harness 用の交換のクライアントのトークンには許しません。チャットの書込みは、利用者の承認のあとに BFF が実行します。
+// 書込みのツールは、書込みのスコープを持つトークンだけに許します。Harness が交換したトークンは書込みのスコープを持たず、チャットの書込みは、利用者の承認のあとに BFF が実行します。
 // guardrail は、ツールの結果をガードレールで調べるポリシーです。ガードレールのポリシーは、アクションを1つだけ書きます。
 export function policyStatements(props: {
   gatewayArn: string;
-  // Harness 用の交換のクライアントの ID
-  harnessClientId: string;
+  // Gateway の書込みのスコープ
+  writeScope: string;
   // プロンプト攻撃の検知の信頼度の閾値（0〜1）
   attackThreshold: string;
 }) {
   const resource = `AgentCore::Gateway::"${props.gatewayArn}"`;
   const action = (name: string) => `AgentCore::Action::"workops___${name}"`;
   const actions = (names: string[]) => names.map(action).join(', ');
-  const harness = `principal.hasTag("client_id") && principal.getTag("client_id") == "${props.harnessClientId}"`;
+  // scope のタグは、スペースで区切ったスコープの並びです。書込みのスコープが1つの要素として入っているかを見ます。
+  const write = `principal.hasTag("scope") && (${[props.writeScope, `${props.writeScope} *`, `* ${props.writeScope}`, `* ${props.writeScope} *`].map((pattern) => `principal.getTag("scope") like "${pattern}"`).join(' || ')})`;
 
   // ロールごとのツールの許可です。
   const roles = [
-    { name: 'viewer', names: tools.viewer, condition: 'principal.hasTag("app_role")', exception: undefined },
+    { name: 'viewer', names: tools.viewer, condition: 'principal.hasTag("app_role")' },
     {
       name: 'editor',
       names: tools.editor,
-      condition: 'principal.hasTag("app_role") && (principal.getTag("app_role") == "editor" || principal.getTag("app_role") == "manager")',
-      exception: harness,
+      condition: `principal.hasTag("app_role") && (principal.getTag("app_role") == "editor" || principal.getTag("app_role") == "manager") && ${write}`,
     },
     {
       name: 'manager',
       names: tools.manager,
-      condition: 'principal.hasTag("app_role") && principal.getTag("app_role") == "manager"',
-      exception: harness,
+      condition: `principal.hasTag("app_role") && principal.getTag("app_role") == "manager" && ${write}`,
     },
-  ].map(({ name, names, condition, exception }) => ({
+  ].map(({ name, names, condition }) => ({
     name,
     guardrail: false,
-    statement: `permit(principal is AgentCore::OAuthUser, action in [${actions(names)}], resource == ${resource}) when { ${condition} }${exception === undefined ? '' : ` unless { ${exception} }`};`,
+    statement: `permit(principal is AgentCore::OAuthUser, action in [${actions(names)}], resource == ${resource}) when { ${condition} };`,
   }));
   const admin = {
     name: 'admin',
     guardrail: false,
-    statement: `permit(principal is AgentCore::OAuthUser, action, resource == ${resource}) when { principal.hasTag("app_admin") && principal.getTag("app_admin") == "true" } unless { ${harness} && action in [${actions([...tools.editor, ...tools.manager])}] };`,
+    statement: `permit(principal is AgentCore::OAuthUser, action, resource == ${resource}) when { principal.hasTag("app_admin") && principal.getTag("app_admin") == "true" } unless { action in [${actions([...tools.editor, ...tools.manager])}] && !(${write}) };`,
   };
 
   // 他の利用者が書いた自由記述を返す読み取りツールの結果に、攻撃の文が入っていないかを調べ、攻撃と判定した結果を AI に渡しません。
@@ -111,12 +110,12 @@ export function createPolicies(props: {
   policyEngine: PolicyEngine;
   gateway: Gateway;
   target: IDependable;
-  // Harness 用の交換のクライアントの ID
-  harnessClientId: string;
+  // Gateway の書込みのスコープ
+  writeScope: string;
 }) {
   const { stack, policyEngine, target } = props;
   assert(attackThreshold !== undefined, '環境変数 ATTACK_THRESHOLD に、プロンプト攻撃の検知の閾値（0〜1）を指定してください。');
-  const statements = policyStatements({ gatewayArn: props.gateway.gatewayArn, harnessClientId: props.harnessClientId, attackThreshold });
+  const statements = policyStatements({ gatewayArn: props.gateway.gatewayArn, writeScope: props.writeScope, attackThreshold });
   for (const { name, guardrail, statement } of statements) {
     if (guardrail) {
       const policy: CfnPolicy = new CfnPolicy(stack, `Policy-${name}`, {

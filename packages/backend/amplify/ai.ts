@@ -66,27 +66,30 @@ export function createAiBackend(props: {
   // Gateway の公開の URL を識別子にしたリソースサーバーです。トークンを公開の URL を resource として要求すると、
   // Cognito は登録したリソースサーバーの URL だけを受け付けて、トークンの aud にその URL を入れます。
   // resource を付けた要求で発行できるのは、このリソースサーバーのスコープだけです。
+  // invoke は読み取りのツールを、write は書込みのツールを呼ぶスコープです。書込みのツールは、Gateway のポリシーが write を持つトークンだけに許します。
   const gatewayScope = new ResourceServerScope({ scopeName: 'invoke', scopeDescription: 'Gateway の業務のツールを呼ぶ' });
+  const gatewayWriteScope = new ResourceServerScope({ scopeName: 'write', scopeDescription: 'Gateway の書込みのツールを呼ぶ' });
   const gatewayResourceServer = userPool.addResourceServer('GatewayResourceServer', {
     identifier: publicUrl,
     userPoolResourceServerName: 'gateway',
-    scopes: [gatewayScope],
+    scopes: [gatewayScope, gatewayWriteScope],
   });
   const gatewayOAuthScope = OAuthScope.resourceServer(gatewayResourceServer, gatewayScope);
+  const gatewayWriteOAuthScope = OAuthScope.resourceServer(gatewayResourceServer, gatewayWriteScope);
 
   // 外部のMCPクライアントは、MCP の仕様（2026-07-28）が優先する順に、事前登録・メタデータ文書・動的クライアント登録のいずれかでアプリクライアントを決めます。
   // どの種類のクライアントも、認可コードのフローで、接続先の Gateway の URL を resource として要求します。Cognito はその URL を aud に入れたトークンを発行します。
 
   // 事前登録：組織の管理者が、提供元の管理画面にクライアント ID とシークレットを入力するクライアントです（Gemini・Microsoft 365 Copilot）。
   // 提供元ごとにシークレットのあるアプリクライアントを作り、戻り先には提供元が決めた固定の URL を登録します。
-  // スコープは、動的クライアント登録のクライアントと同じ openid・email・Gateway のスコープです。
+  // スコープは、動的クライアント登録のクライアントと同じ openid・email・Gateway の2つのスコープです。
   // resource は、管理画面の認可の URL に Gateway の公開の URL を足して要求させます。
   for (const provider of preRegisteredClientProviders) {
     const client = userPool.addClient(`${provider.name}Client`, {
       generateSecret: true,
       oAuth: {
         flows: { authorizationCodeGrant: true },
-        scopes: [OAuthScope.OPENID, OAuthScope.EMAIL, gatewayOAuthScope],
+        scopes: [OAuthScope.OPENID, OAuthScope.EMAIL, gatewayOAuthScope, gatewayWriteOAuthScope],
         callbackUrls: [provider.callbackUrl],
       },
       preventUserExistenceErrors: true,
@@ -106,7 +109,7 @@ export function createAiBackend(props: {
     generateSecret: false,
     oAuth: {
       flows: { authorizationCodeGrant: true },
-      scopes: [OAuthScope.OPENID, gatewayOAuthScope],
+      scopes: [OAuthScope.OPENID, gatewayOAuthScope, gatewayWriteOAuthScope],
       callbackUrls: ['http://localhost'],
     },
     refreshTokenRotationGracePeriod: Duration.seconds(10),
@@ -141,27 +144,28 @@ export function createAiBackend(props: {
   }
 
   // 動的クライアント登録：事前登録もメタデータ文書も使わないクライアントが、自分でアプリクライアントを登録します（ChatGPT など）。
-  // 登録はトークンなしで受け付け、認可コードのフローだけを許します。登録したクライアントが要求できるスコープは、Gateway のスコープだけです。
+  // 登録はトークンなしで受け付け、認可コードのフローだけを許します。登録したクライアントが要求できるスコープは、Gateway の2つのスコープだけです。
   // スコープを送らずに登録するクライアント（ChatGPT）のために、登録のあとで Gateway を呼ぶスコープを足します（backend.ts）。
   // aws-cdk-lib にこの設定の型がないため、CloudFormation のプロパティを直接書きます。
   // ユーザープールがリソースサーバーを参照すると循環するため、スコープは公開の URL とスコープ名から組み立てます。
   const gatewayScopeName = `${publicUrl}/${gatewayScope.scopeName}`;
+  const gatewayWriteScopeName = `${publicUrl}/${gatewayWriteScope.scopeName}`;
   const userPoolResource = userPool.node.defaultChild;
   assert(userPoolResource instanceof CfnUserPool);
   userPoolResource.addPropertyOverride('DcrConfiguration', {
     EnableStatus: 'Enabled',
     OpenDcrEnabled: true,
-    AllowedScopes: [gatewayScopeName],
+    AllowedScopes: [gatewayScopeName, gatewayWriteScopeName],
   });
 
   // チャットの経路で、BFF が Webアプリのトークンを Harness 用と Gateway 用のトークンに交換するクライアントです。
-  // 交換で発行できるのは元のトークンにあるスコープだけのため、Webアプリと同じチャットと Gateway のスコープを持たせます。
+  // 交換で発行できるのは元のトークンにあるスコープだけのため、Webアプリと同じチャットと Gateway の2つのスコープを持たせます。
   // 交換だけに使い、client credentials は許しません。チャットのスコープを持つトークンは、利用者のトークンを交換したものだけになります。
   // Cognito は OAuth のフローを持たないクライアントに交換を許さないため、認可コードのフローを持たせます。ログインには使わないため、コールバックはどこにも届かない URL にします。
   const exchangeOAuth = { flows: { authorizationCodeGrant: true }, callbackUrls: ['https://localhost/unused'] };
   const tokenExchangeClient = userPool.addClient('TokenExchangeClient', {
     generateSecret: true,
-    oAuth: { ...exchangeOAuth, scopes: [props.chatScope, gatewayOAuthScope] },
+    oAuth: { ...exchangeOAuth, scopes: [props.chatScope, gatewayOAuthScope, gatewayWriteOAuthScope] },
   });
   const tokenExchangeClientResource = tokenExchangeClient.node.defaultChild;
   assert(tokenExchangeClientResource instanceof CfnUserPoolClient);
@@ -173,7 +177,7 @@ export function createAiBackend(props: {
   });
 
   // Harness が、BFF から受け取ったトークンを Gateway 用のトークンに交換するクライアントです。
-  // Gateway のポリシーは、このクライアントのトークンに書込みのツールを許しません。書込みは、利用者の承認のあとに BFF が実行します。
+  // Gateway の読み取りのスコープだけを許し、このクライアントのトークンでは書込みのツールを呼べません。書込みは、利用者の承認のあとに BFF が実行します。
   const harnessTokenExchangeClient = userPool.addClient('HarnessTokenExchangeClient', {
     generateSecret: true,
     oAuth: { ...exchangeOAuth, scopes: [gatewayOAuthScope] },
@@ -254,6 +258,7 @@ export function createAiBackend(props: {
   const policyEngine = new PolicyEngine(stack, 'PolicyEngine');
 
   // Gateway です。公開の URL 宛て（aud）で、Gateway のスコープを持つトークンだけを受け付けます。
+  // 受け付けるスコープは、保護されたリソースのメタデータの scopes_supported になり、外部の MCP クライアントは両方のスコープを要求します。
   // 動的クライアント登録で増えるクライアントを受け付けるため、クライアントの ID では絞りません。
   const sandbox = stack.node.tryGetContext('amplify-backend-type') === 'sandbox';
   const gateway = new Gateway(stack, 'Gateway', {
@@ -263,7 +268,7 @@ export function createAiBackend(props: {
     authorizerConfiguration: GatewayAuthorizer.usingCustomJwt({
       discoveryUrl: `https://cognito-idp.${stack.region}.amazonaws.com/${userPool.userPoolId}/.well-known/openid-configuration`,
       allowedAudience: [publicUrl],
-      allowedScopes: [gatewayOAuthScope.scopeName],
+      allowedScopes: [gatewayOAuthScope.scopeName, gatewayWriteOAuthScope.scopeName],
     }),
     interceptorConfigurations: [LambdaInterceptor.forRequest(props.gatewayInterceptor, { passRequestHeaders: true })],
     policyEngineConfiguration: { policyEngine, mode: PolicyEngineMode.ENFORCE },
@@ -352,7 +357,7 @@ export function createAiBackend(props: {
   target.node.addDependency(runtimePolicy);
 
   // ツールの呼び出しを評価するポリシーです。
-  createPolicies({ stack, policyEngine, gateway, target, harnessClientId: harnessTokenExchangeClient.userPoolClientId });
+  createPolicies({ stack, policyEngine, gateway, target, writeScope: gatewayWriteOAuthScope.scopeName });
 
   // チャットの経路です。チャットのAPIの処理は、登録されたアプリのURLを共有の Aurora から読みます。
   const chat = createChatBackend({
@@ -419,8 +424,10 @@ export function createAiBackend(props: {
   return {
     gatewayUrl: publicUrl,
     gatewayScope: gatewayOAuthScope.scopeName,
+    gatewayWriteScope: gatewayWriteOAuthScope.scopeName,
     // ユーザープールの側（トークン生成前の関数）が参照しても循環しない、Gateway のスコープです。
     gatewayScopeName,
+    gatewayWriteScopeName,
     chat: {
       apiUrl: chat.api.url,
       environment: {
@@ -433,6 +440,7 @@ export function createAiBackend(props: {
         GUARDRAIL_VERSION: chat.guardrailVersion.attrVersion,
         CREDENTIAL_PROVIDER_NAME: chat.credentialProvider.oAuth2CredentialProviderName,
         GATEWAY_SCOPE: gatewayOAuthScope.scopeName,
+        GATEWAY_WRITE_SCOPE: gatewayWriteOAuthScope.scopeName,
         HARNESS_CREDENTIAL_PROVIDER_ARN: chat.harnessCredentialProvider.credentialProviderArn,
         WORKLOAD_NAME: chat.workloadIdentity.workloadIdentityName,
         HARNESS_IDLE_TIMEOUT: String(chat.idleRuntimeSessionTimeout),

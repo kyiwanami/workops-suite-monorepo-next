@@ -115,9 +115,9 @@ const ai = createAiBackend({
   chatFunction: app.chat.resources.lambda,
 });
 
-// 動的クライアント登録で登録されたクライアントに、ChatGPT が認可で求めるスコープ（openid・email・Gateway のスコープ）を足します。
+// 動的クライアント登録で登録されたクライアントに、ChatGPT が認可で求めるスコープ（openid・email・Gateway の2つのスコープ）を足します。
 // 登録は、アカウントの CloudTrail の証跡が記録し、EventBridge が受けます。対象は、このユーザープールの成功した登録だけです。
-app.clientRegistration.addEnvironment('SCOPES', [OAuthScope.OPENID.scopeName, OAuthScope.EMAIL.scopeName, ai.gatewayScope].join(' '));
+app.clientRegistration.addEnvironment('SCOPES', [OAuthScope.OPENID.scopeName, OAuthScope.EMAIL.scopeName, ai.gatewayScope, ai.gatewayWriteScope].join(' '));
 userPool.grant(app.clientRegistration.resources.lambda, 'cognito-idp:DescribeUserPoolClient', 'cognito-idp:UpdateUserPoolClient');
 new Rule(stack, 'ClientRegistrationRule', {
   eventPattern: {
@@ -132,8 +132,9 @@ new Rule(stack, 'ClientRegistrationRule', {
   targets: [new LambdaFunction(app.clientRegistration.resources.lambda)],
 });
 
-// スコープを求めずに認可を要求するクライアント（Microsoft 365 Copilot）のトークンに、Gateway のスコープを足します。
+// スコープを求めずに認可を要求するクライアント（Microsoft 365 Copilot）のトークンに、Gateway の2つのスコープを足します。
 app.preTokenGeneration.addEnvironment('GATEWAY_SCOPE', ai.gatewayScopeName);
+app.preTokenGeneration.addEnvironment('GATEWAY_WRITE_SCOPE', ai.gatewayWriteScopeName);
 
 // チャットのAPIの処理が読む値です。
 for (const [name, value] of Object.entries({

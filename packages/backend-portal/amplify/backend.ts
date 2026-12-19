@@ -20,6 +20,7 @@ const scopes = [
   OAuthScope.PROFILE,
   OAuthScope.custom('workops/chat'),
   OAuthScope.custom(`${outputs.custom.gatewayUrl}/invoke`),
+  OAuthScope.custom(`${outputs.custom.gatewayUrl}/write`),
 ];
 
 const app = defineBackend({});

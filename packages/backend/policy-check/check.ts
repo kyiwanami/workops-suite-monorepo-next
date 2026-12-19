@@ -32,7 +32,7 @@ writeFileSync(join(workDirectory, 'tools.json'), JSON.stringify(await client.lis
 await client.close();
 
 // ポリシーの名前は英数字とアンダースコアで付けます。
-const drafts = policyStatements({ gatewayArn, harnessClientId: 'harness-client', attackThreshold }).map(({ name, statement }) => ({
+const drafts = policyStatements({ gatewayArn, writeScope: 'https://localhost/mcp/write', attackThreshold }).map(({ name, statement }) => ({
   name: name.replaceAll('-', '_'),
   statement,
 }));
@@ -41,7 +41,7 @@ writeFileSync(join(workDirectory, 'drafts.json'), JSON.stringify(drafts));
 // ターゲットの名前は Gateway のターゲット（ai.ts の gatewayTargetName）と同じにします。
 run('prepare', 'files', '--file', 'tools.json:MCP:workops', '--auth-type', 'CUSTOM_JWT', '--gateway-arn', gatewayArn);
 // ポリシーが読むトークンのクレームです。
-run('claims', 'set', '--names', 'app_role', 'app_admin', 'client_id');
+run('claims', 'set', '--names', 'app_role', 'app_admin', 'scope');
 run('draft', 'put-many', '--file', 'drafts.json');
 const result = run('validate', '--all-drafts');
 console.log(JSON.stringify(result, undefined, 2));
