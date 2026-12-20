@@ -14,8 +14,7 @@ const verifier = CognitoJwtVerifier.create({
   clientId: null,
 });
 
-// ツールを呼んだ利用者を、要求の `_meta` に入れます。クライアントが送った値は必ずトークンの利用者で上書きします。
-// 利用者が分からない要求は、業務MCPサーバーへ通さずに断ります。同じ入力には同じ出力を返します。
+// 要求を記録し、利用者が分からない要求は、業務MCPサーバーへ通さずに断ります。同じ入力には同じ出力を返します。
 export const handler: Handler<InterceptorEvent> = async (event) => {
   const { headers, body } = event.mcp.gatewayRequest;
   const requestHeaders = new Headers(headers);
@@ -45,9 +44,5 @@ export const handler: Handler<InterceptorEvent> = async (event) => {
       },
     };
   }
-  const transformed =
-    body.method === 'tools/call'
-      ? { ...body, params: { ...body.params, _meta: { ...body.params?._meta, 'workops/userSub': claims.sub } } }
-      : body;
-  return { interceptorOutputVersion: '1.0', mcp: { transformedGatewayRequest: { body: transformed } } };
+  return { interceptorOutputVersion: '1.0', mcp: { transformedGatewayRequest: { body } } };
 };

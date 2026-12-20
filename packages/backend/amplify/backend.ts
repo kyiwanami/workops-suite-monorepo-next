@@ -48,9 +48,15 @@ const chatScope = new ResourceServerScope({
   scopeName: 'chat',
   scopeDescription: 'チャットAPIと、チャットから業務のツールを呼ぶGateway',
 });
+// Gateway が業務MCPサーバー用にトークンを交換するクライアントの、マシン間の認可のトークンに付けるスコープです。
+// このスコープを受け付ける受け手はありません。
+const mcpScope = new ResourceServerScope({
+  scopeName: 'mcp',
+  scopeDescription: 'Gateway が業務MCPサーバー用にトークンを交換するクライアント',
+});
 const resourceServer = userPool.addResourceServer('ResourceServer', {
   identifier: 'workops',
-  scopes: [chatScope],
+  scopes: [chatScope, mcpScope],
 });
 
 // トークンを作る前に、利用者のロールと全体管理者区分をアクセストークンに入れます。所属は共有の Aurora から読みます。
@@ -109,6 +115,7 @@ const ai = createAiBackend({
   stack: Stack.of(app.gatewayInterceptor.resources.lambda),
   userPool,
   chatScope: OAuthScope.resourceServer(resourceServer, chatScope),
+  mcpScope: OAuthScope.resourceServer(resourceServer, mcpScope),
   cluster: database.cluster,
   databaseName: database.databaseName,
   gatewayInterceptor: app.gatewayInterceptor.resources.lambda,

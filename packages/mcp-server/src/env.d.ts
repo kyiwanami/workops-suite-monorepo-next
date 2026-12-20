@@ -6,5 +6,6 @@ declare namespace NodeJS {
     SECRET_ARN: string;
     CLUSTER_ARN: string;
     USER_POOL_ID: string;
+    GATEWAY_CLIENT_ID: string;
   }
 }

@@ -40,7 +40,7 @@ import {
 import { writeToolCards } from '@workops/schema/tools';
 import { db } from './connections';
 
-// ツールの処理を、呼び出した利用者として実行します。利用者は Gateway のインターセプターが `_meta` に入れた識別子です。
+// ツールの処理を、呼び出した利用者として実行します。利用者は、Gateway が交換したトークンの sub です。
 // 読み取りで対象が見つからないときは null が返るため、失敗にします。
 // 投げた例外は、SDK がその文言で失敗の結果にします。業務のエラーではない例外は、内容をログだけに出し、決まった文言にします。
 // 結果は構造化した値で返します。SDK がその JSON の文字列を text の結果として添えます。ツール結果の検知は文字列の結果を読みます。
@@ -48,7 +48,7 @@ async function run<T extends JSONObject>(
   ctx: ServerContext,
   operate: (context: Context) => Promise<T | null>,
 ): Promise<ToolResultWithStructuredContent<T>> {
-  const sub = ctx.mcpReq._meta?.['workops/userSub'];
+  const sub = ctx.http?.authInfo?.extra?.sub;
   if (typeof sub !== 'string') {
     throw new BusinessError('利用者を確認できませんでした。');
   }

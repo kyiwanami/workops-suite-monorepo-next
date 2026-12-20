@@ -10,7 +10,7 @@ import {
   AgentRuntimeArtifact,
   CfnGateway,
   CfnGatewayRateLimit,
-  CfnResourcePolicy,
+  CfnGatewayTarget,
   Gateway,
   GatewayAuthorizer,
   GatewayCredentialProvider,
@@ -19,13 +19,16 @@ import {
   GatewayTarget,
   LambdaInterceptor,
   MCPProtocolVersion,
+  OAuth2CredentialProvider,
   PolicyEngine,
   PolicyEngineMode,
   ProtocolType,
   Runtime,
+  RuntimeAuthorizerConfiguration,
+  RuntimeCustomClaim,
 } from 'aws-cdk-lib/aws-bedrockagentcore';
 import { CfnManagedLoginBranding, CfnUserPool, CfnUserPoolClient, OAuthScope, ResourceServerScope, UserPool } from 'aws-cdk-lib/aws-cognito';
-import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
+import { Policy, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import type { DatabaseCluster } from 'aws-cdk-lib/aws-rds';
 import { CfnDelivery, CfnDeliveryDestination, CfnDeliverySource, LogGroup, LogRetention, RetentionDays } from 'aws-cdk-lib/aws-logs';
@@ -47,6 +50,7 @@ export function createAiBackend(props: {
   stack: Stack;
   userPool: UserPool;
   chatScope: OAuthScope;
+  mcpScope: OAuthScope;
   cluster: DatabaseCluster;
   databaseName: string;
   gatewayInterceptor: IFunction;
@@ -190,13 +194,28 @@ export function createAiBackend(props: {
     secretObjectValue: { clientSecret: harnessTokenExchangeClient.userPoolClientSecret },
   });
 
+  // Gateway が、受け取った利用者のトークンを業務MCPサーバー用のトークンに交換するクライアントです。
+  // 交換では、このクライアントのマシン間の認可のトークンを中継者として添えます。交換したトークンは、利用者を sub に、このクライアントを act に持ちます。
+  // マシン間の認可のトークンに入るのは、どの受け手も受け付けないスコープだけです。交換したトークンのスコープは、利用者のトークンとの重なりで空になります。
+  const gatewayTokenExchangeClient = userPool.addClient('GatewayTokenExchangeClient', {
+    generateSecret: true,
+    oAuth: { flows: { clientCredentials: true }, scopes: [props.mcpScope] },
+  });
+  const gatewayTokenExchangeClientResource = gatewayTokenExchangeClient.node.defaultChild;
+  assert(gatewayTokenExchangeClientResource instanceof CfnUserPoolClient);
+  gatewayTokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_DELEGATION'];
+  // Gateway 用の交換のクライアントのシークレットです。業務MCPサーバーのターゲットの認証情報プロバイダーが読みます。
+  const gatewayTokenExchangeSecret = new Secret(userPoolStack, 'GatewayTokenExchangeClientSecret', {
+    secretObjectValue: { clientSecret: gatewayTokenExchangeClient.userPoolClientSecret },
+  });
+
   // 業務MCPサーバーです。1つのファイルに束ね、自動計装と AWS SDK のパッケージは node_modules に入れて同梱します。
   // 自動計装は、実行時に読み込まれた AWS SDK にフックをかけてスパンを作るため、AWS SDK は束ねません。版は業務の処理と同じにします。
   // 自動計装は CommonJS でだけ動くため、CommonJS で束ねます。
   const awsSdk = Object.fromEntries(
     Object.entries(domainPackage.dependencies).filter(([name]) => name.startsWith('@aws-sdk/') || name.startsWith('@smithy/')),
   );
-  const runtime = new Runtime(stack, 'McpServer', {
+  const runtime = new Runtime(stack, 'WorkopsMcpServer', {
     agentRuntimeArtifact: AgentRuntimeArtifact.fromCodeAsset({
       path: serverPath,
       runtime: AgentCoreRuntime.NODE_22,
@@ -227,10 +246,19 @@ export function createAiBackend(props: {
     }),
     protocolConfiguration: ProtocolType.MCP,
     tracingEnabled: true,
+    // Gateway が交換した、利用者のトークンだけを受け付けます。
+    // Gateway 用の交換のクライアントのマシン間の認可のトークンには principal_type が入らないため、ここで断ります。
+    authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [gatewayTokenExchangeClient], undefined, undefined, [
+      RuntimeCustomClaim.withStringValue('principal_type', 'user'),
+    ]),
+    // 業務MCPサーバーが、トークンの act と利用者を確かめるために受け取ります。
+    requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
     environmentVariables: {
       DATABASE_NAME: props.databaseName,
       SECRET_ARN: cluster.secret.secretArn,
       CLUSTER_ARN: cluster.clusterArn,
+      USER_POOL_ID: userPool.userPoolId,
+      GATEWAY_CLIENT_ID: gatewayTokenExchangeClient.userPoolClientId,
     },
   });
   cluster.grantDataApiAccess(runtime);
@@ -318,43 +346,69 @@ export function createAiBackend(props: {
     });
   }
 
-  // 業務MCPサーバーを呼べるのは Gateway だけにします。
-  const runtimePolicy = new CfnResourcePolicy(stack, 'McpServerPolicy', {
-    resourceArn: runtime.agentRuntimeArn,
-    policy: stack.toJsonString({
-      Version: '2012-10-17',
-      Statement: [
-        {
-          Effect: 'Allow',
-          Principal: { AWS: gateway.role.roleArn },
-          Action: 'bedrock-agentcore:InvokeAgentRuntime',
-          Resource: runtime.agentRuntimeArn,
+  // Gateway が、利用者のトークンを業務MCPサーバー用のトークンに交換する認証情報プロバイダーです。
+  // 中継者として、Gateway 用の交換のクライアントのマシン間の認可のトークンを添えます。
+  const gatewayCredentialProvider = new OAuth2CredentialProvider(stack, 'McpServerCredentialProvider', {
+    credentialProviderVendor: 'CustomOauth2',
+    oauth2ProviderConfigInput: {
+      customOauth2ProviderConfig: {
+        oauthDiscovery: { discoveryUrl: `https://cognito-idp.${stack.region}.amazonaws.com/${userPool.userPoolId}/.well-known/openid-configuration` },
+        clientId: gatewayTokenExchangeClient.userPoolClientId,
+        clientSecretSource: 'EXTERNAL',
+        clientSecretConfig: { secretId: gatewayTokenExchangeSecret.secretArn, jsonKey: 'clientSecret' },
+        clientAuthenticationMethod: 'CLIENT_SECRET_BASIC',
+        onBehalfOfTokenExchangeConfig: {
+          grantType: 'TOKEN_EXCHANGE',
+          tokenExchangeGrantTypeConfig: { actorTokenContent: 'M2M', actorTokenScopes: [props.mcpScope.scopeName] },
         },
-        {
-          Effect: 'Deny',
-          Principal: '*',
-          Action: 'bedrock-agentcore:InvokeAgentRuntime',
-          Resource: runtime.agentRuntimeArn,
-          Condition: { ArnNotEquals: { 'aws:PrincipalArn': gateway.role.roleArn } },
-        },
-      ],
-    }),
+      },
+    },
   });
 
   // 業務MCPサーバーを Gateway のツールの提供元にします。ターゲットの名前がツールの公開名の接頭辞になります。
   // URL の中の Runtime の ARN は、URL エンコードした形で書きます。
-  // ターゲットを更新すると Gateway がツールの定義を取り直すため、説明に Runtime の版を入れ、業務MCPサーバーの更新のたびにターゲットを更新させます。
   const encodedRuntimeArn = `arn%3A${stack.partition}%3Abedrock-agentcore%3A${stack.region}%3A${stack.account}%3Aruntime%2F${runtime.agentRuntimeId}`;
   const target = GatewayTarget.forMcpServer(stack, 'McpServerTarget', {
     gateway,
     gatewayTargetName: 'workops',
     endpoint: `https://bedrock-agentcore.${stack.region}.amazonaws.com/runtimes/${encodedRuntimeArn}/invocations?qualifier=DEFAULT`,
-    credentialProviderConfigurations: [GatewayCredentialProvider.fromIamRole({ service: 'bedrock-agentcore' })],
-    description: `Runtime version ${runtime.agentRuntimeVersion}`,
+    // 要求するスコープはありません。交換したトークンは、利用者のトークンのスコープを持ちません。
+    credentialProviderConfigurations: [
+      GatewayCredentialProvider.fromOauthIdentityArn({
+        providerArn: gatewayCredentialProvider.credentialProviderArn,
+        secretArn: gatewayTokenExchangeSecret.secretArn,
+        scopes: [],
+        customParameters: { subject_token_type: 'urn:ietf:params:oauth:token-type:access_token' },
+      }),
+    ],
   });
-  // ターゲットを作るときに Gateway がツールの定義を読むため、先に呼び出しを許可します。
-  runtime.grantInvokeRuntime(gateway.role).applyBefore(target);
-  target.node.addDependency(runtimePolicy);
+  // L2 に交換と一覧の取り方の設定がないため、L1 で書きます。
+  const targetResource = target.node.defaultChild;
+  assert(targetResource instanceof CfnGatewayTarget);
+  targetResource.addPropertyOverride('CredentialProviderConfigurations.0.CredentialProvider.OauthCredentialProvider.GrantType', 'TOKEN_EXCHANGE');
+  // 交換には利用者のトークンが要るため、ツールの一覧は、一覧を求められるたびに呼び出した利用者のトークンで取ります。
+  targetResource.addPropertyOverride('TargetConfiguration.Mcp.McpServer.ListingMode', 'DYNAMIC');
+  // Gateway が交換できるよう、ターゲットより先にシークレットの読み取りを許可します。
+  gatewayTokenExchangeSecret.grantRead(gateway.role).applyBefore(target);
+  // Gateway は、交換のたびに自分のワークロード ID で利用者のトークンを受け渡します。
+  // ワークロード ID の名前は Gateway の ID です。CDK が付ける権限は Gateway の名前で ARN を組み立てるため当たらず、Gateway の ID で許可します。
+  // Gateway は既定のポリシーに依存するため、Gateway の ID を使う権限は別のポリシーにします。
+  new Policy(stack, 'GatewayWorkloadIdentityPolicy', {
+    roles: [gateway.role],
+    statements: [
+      new PolicyStatement({
+        actions: ['bedrock-agentcore:GetWorkloadAccessTokenForJWT', 'bedrock-agentcore:GetResourceOauth2Token'],
+        resources: [
+          stack.formatArn({
+            service: 'bedrock-agentcore',
+            resource: 'workload-identity-directory',
+            resourceName: `default/workload-identity/${gateway.gatewayId}`,
+            arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+          }),
+        ],
+      }),
+    ],
+  });
 
   // ツールの呼び出しを評価するポリシーです。
   createPolicies({ stack, policyEngine, gateway, target, writeScope: gatewayWriteOAuthScope.scopeName });
