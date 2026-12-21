@@ -46,7 +46,7 @@ export const handler: Handler<InterceptorEvent> = async (event) => {
     }),
   );
   if (claims === undefined) {
-    return reject(body.id, '利用者を確認できませんでした。');
+    return reject(body.id, 'ユーザーを確認できませんでした。');
   }
   // 中継者は Harness 用の交換のクライアントだけを信頼します。中継者が自分でトークンを求めたこと（act.client_id と client_id の一致）と、
   // このユーザープールが発行した中継者であること（act.iss）を確かめます。act のないトークンは、利用者のトークンとして扱います。

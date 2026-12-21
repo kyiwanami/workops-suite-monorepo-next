@@ -50,7 +50,7 @@ async function run<T extends JSONObject>(
 ): Promise<ToolResultWithStructuredContent<T>> {
   const sub = ctx.http?.authInfo?.extra?.sub;
   if (typeof sub !== 'string') {
-    throw new BusinessError('利用者を確認できませんでした。');
+    throw new BusinessError('ユーザーを確認できませんでした。');
   }
   try {
     const member = await getMembership(db, sub);
