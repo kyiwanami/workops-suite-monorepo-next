@@ -166,10 +166,15 @@ export function createAiBackend(props: {
   // 交換で発行できるのは元のトークンにあるスコープだけのため、Webアプリと同じチャットと Gateway の2つのスコープを持たせます。
   // 交換だけに使い、client credentials は許しません。チャットのスコープを持つトークンは、利用者のトークンを交換したものだけになります。
   // Cognito は OAuth のフローを持たないクライアントに交換を許さないため、認可コードのフローを持たせます。ログインには使わないため、コールバックはどこにも届かない URL にします。
-  const exchangeOAuth = { flows: { authorizationCodeGrant: true }, callbackUrls: ['https://localhost/unused'] };
+  // サインインに使う ID プロバイダーを持たせず、認可コードのフローでサインインできないようにします。
   const tokenExchangeClient = userPool.addClient('TokenExchangeClient', {
     generateSecret: true,
-    oAuth: { ...exchangeOAuth, scopes: [props.chatScope, gatewayOAuthScope, gatewayWriteOAuthScope] },
+    supportedIdentityProviders: [],
+    oAuth: {
+      flows: { authorizationCodeGrant: true },
+      callbackUrls: ['https://localhost/unused'],
+      scopes: [props.chatScope, gatewayOAuthScope, gatewayWriteOAuthScope],
+    },
   });
   const tokenExchangeClientResource = tokenExchangeClient.node.defaultChild;
   assert(tokenExchangeClientResource instanceof CfnUserPoolClient);
