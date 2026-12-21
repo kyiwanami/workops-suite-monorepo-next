@@ -56,8 +56,8 @@ export function policyStatements(props: {
   const resource = `AgentCore::Gateway::"${props.gatewayArn}"`;
   const action = (name: string) => `AgentCore::Action::"workops___${name}"`;
   const actions = (names: string[]) => names.map(action).join(', ');
-  // scope のタグは、スペースで区切ったスコープの並びです。書込みのスコープが1つの要素として入っているかを見ます。
-  const write = `principal.hasTag("scope") && (${[props.writeScope, `${props.writeScope} *`, `* ${props.writeScope}`, `* ${props.writeScope} *`].map((pattern) => `principal.getTag("scope") like "${pattern}"`).join(' || ')})`;
+  // scope のタグは、スペースで区切ったスコープの並びです。書込みのスコープが入っているかを見ます。
+  const write = `principal.hasTag("scope") && principal.getTag("scope") like "*${props.writeScope}*"`;
 
   // ロールごとのツールの許可です。
   const roles = [

@@ -77,7 +77,7 @@ export function createChatBackend(props: {
         clientAuthenticationMethod: 'CLIENT_SECRET_BASIC',
         onBehalfOfTokenExchangeConfig: {
           grantType: 'TOKEN_EXCHANGE',
-          tokenExchangeGrantTypeConfig: { actorTokenContent: 'M2M', actorTokenScopes: [gatewayScope] },
+          tokenExchangeGrantTypeConfig: { actorTokenContent: 'M2M' },
         },
       },
     },

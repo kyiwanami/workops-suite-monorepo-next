@@ -1,3 +1,4 @@
+import assert from 'node:assert';
 import { serve } from '@hono/node-server';
 import { createMcpHandler, isJSONRPCRequest, OAuthError, OAuthErrorCode, requireBearerAuth } from '@modelcontextprotocol/server';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
@@ -10,12 +11,15 @@ const mcp = createMcpHandler(createServer, { responseMode: 'json' });
 
 // Gateway が交換したトークンだけを受け付けます。交換したトークンは、ユーザーを sub に、Gateway 用の交換のクライアントを act に持ちます。
 // act のない、Gateway 用の交換のクライアントのマシン間の認可のトークンは断ります。鍵は実行環境の中で使い回します。
+// ユーザープールと Gateway 用の交換のクライアントは、Runtime の環境変数から読み、値がなければ起動に失敗します。
+const { USER_POOL_ID, GATEWAY_CLIENT_ID } = process.env;
+assert(USER_POOL_ID && GATEWAY_CLIENT_ID, 'Cognito の環境変数がありません。');
 const verifier = CognitoJwtVerifier.create({
-  userPoolId: process.env.USER_POOL_ID,
+  userPoolId: USER_POOL_ID,
   tokenUse: 'access',
-  clientId: process.env.GATEWAY_CLIENT_ID,
+  clientId: GATEWAY_CLIENT_ID,
   customJwtCheck: ({ payload }) => {
-    if (!(isJsonObject(payload.act) && payload.act.client_id === process.env.GATEWAY_CLIENT_ID)) {
+    if (!(isJsonObject(payload.act) && payload.act.client_id === GATEWAY_CLIENT_ID)) {
       throw new Error('act を確認できませんでした。');
     }
   },

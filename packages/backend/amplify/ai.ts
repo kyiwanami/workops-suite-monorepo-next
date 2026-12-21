@@ -11,6 +11,7 @@ import {
   CfnGateway,
   CfnGatewayRateLimit,
   CfnGatewayTarget,
+  CfnRuntime,
   Gateway,
   GatewayAuthorizer,
   GatewayCredentialProvider,
@@ -39,17 +40,26 @@ import { mcpClientProviders, preRegisteredClientProviders } from './mcp-clients'
 import { createAlarms } from './alarms';
 import { createChatBackend } from './chat';
 import { createPolicies } from './policies';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { createServer } from '../../mcp-server/src/tools';
 
 // 業務MCPサーバーのパッケージと、Runtime で動かすための自動計装のパッケージです。
 const serverPath = fileURLToPath(new URL('../../mcp-server', import.meta.url));
 const instrumentation = '@aws/aws-distro-opentelemetry-node-autoinstrumentation';
+
+// 業務MCPサーバーのツールの定義です。同じプロセスで業務MCPサーバーにつなぎ、tools/list の結果を得ます。
+const toolClient = new Client({ name: 'gateway-target', version: '1.0.0' });
+const [toolClientTransport, toolServerTransport] = InMemoryTransport.createLinkedPair();
+await createServer().connect(toolServerTransport);
+await toolClient.connect(toolClientTransport);
+const toolSchema = JSON.stringify(await toolClient.listTools());
+await toolClient.close();
 
 // AI機能のスタックです。業務MCPサーバー（Runtime）と、外部のMCPクライアントやチャットから業務のツールを呼ぶ Gateway を作ります。
 export function createAiBackend(props: {
   stack: Stack;
   userPool: UserPool;
   chatScope: OAuthScope;
-  mcpScope: OAuthScope;
   cluster: DatabaseCluster;
   databaseName: string;
   gatewayInterceptor: IFunction;
@@ -79,6 +89,13 @@ export function createAiBackend(props: {
   });
   const gatewayOAuthScope = OAuthScope.resourceServer(gatewayResourceServer, gatewayScope);
   const gatewayWriteOAuthScope = OAuthScope.resourceServer(gatewayResourceServer, gatewayWriteScope);
+  // 業務MCPサーバーのリソースサーバーです。Gateway は、識別子を audience にしてトークンを交換し、交換したトークンの aud に識別子が入ります。
+  const mcpServerIdentifier = 'workops-mcp';
+  const mcpServerScope = new ResourceServerScope({ scopeName: 'tools', scopeDescription: '業務MCPサーバーのツールを呼ぶ' });
+  const mcpServerResourceServer = userPool.addResourceServer('McpServerResourceServer', {
+    identifier: mcpServerIdentifier,
+    scopes: [mcpServerScope],
+  });
 
   // 外部のMCPクライアントは、MCP の仕様（2026-07-28）が優先する順に、事前登録・メタデータ文書・動的クライアント登録のいずれかでアプリクライアントを決めます。
   // どの種類のクライアントも、認可コードのフローで、接続先の Gateway の URL を resource として要求します。Cognito はその URL を aud に入れたトークンを発行します。
@@ -202,10 +219,10 @@ export function createAiBackend(props: {
 
   // Gateway が、受け取った利用者のトークンを業務MCPサーバー用のトークンに交換するクライアントです。
   // 交換では、このクライアントのマシン間の認可のトークンを actor として添えます。交換したトークンは、ユーザーを sub に、このクライアントを act に持ちます。
-  // マシン間の認可のトークンに入るのは、どの受け手も受け付けないスコープだけです。交換したトークンのスコープは、利用者のトークンとの重なりで空になります。
+  // マシン間の認可のトークンは aud を持たないため、業務MCPサーバーの Runtime が断ります。
   const gatewayTokenExchangeClient = userPool.addClient('GatewayTokenExchangeClient', {
     generateSecret: true,
-    oAuth: { flows: { clientCredentials: true }, scopes: [props.mcpScope] },
+    oAuth: { flows: { clientCredentials: true }, scopes: [OAuthScope.resourceServer(mcpServerResourceServer, mcpServerScope)] },
   });
   const gatewayTokenExchangeClientResource = gatewayTokenExchangeClient.node.defaultChild;
   assert(gatewayTokenExchangeClientResource instanceof CfnUserPoolClient);
@@ -252,8 +269,8 @@ export function createAiBackend(props: {
     }),
     protocolConfiguration: ProtocolType.MCP,
     tracingEnabled: true,
-    // Gateway 用の交換のクライアントのトークンだけを受け付けます。そのマシン間の認可のトークンは act を持たないため、業務MCPサーバーが断ります。
-    authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [gatewayTokenExchangeClient]),
+    // Gateway 用の交換のクライアントのトークンで、aud が業務MCPサーバーのものだけを受け付けます。
+    authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [gatewayTokenExchangeClient], [mcpServerIdentifier]),
     // 業務MCPサーバーが、トークンの act と利用者を確かめるために受け取ります。
     requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
     environmentVariables: {
@@ -308,6 +325,10 @@ export function createAiBackend(props: {
   });
   // ツール結果の攻撃の検知で、Bedrock のガードレールを呼びます。
   gateway.role.addToPrincipalPolicy(new PolicyStatement({ actions: ['bedrock:InvokeGuardrailChecks'], resources: ['*'] }));
+  // 業務MCPサーバーは、この Gateway を経由した要求だけを受け付けます。CDK の usingCognito にこの項目がないため、L1 で書きます。
+  const runtimeResource = runtime.node.defaultChild;
+  assert(runtimeResource instanceof CfnRuntime);
+  runtimeResource.addPropertyOverride('AuthorizerConfiguration.CustomJWTAuthorizer.AllowedWorkloadConfiguration', { HostingEnvironments: [{ Arn: gateway.gatewayArn }] });
   assert(gateway.gatewayUrl !== undefined);
   // Gateway が OAuth の案内（保護されたリソースのメタデータと WWW-Authenticate）で示すドメインを、公開のドメインにします。
   // L2 にこの設定がないため、L1 で書きます。
@@ -362,7 +383,7 @@ export function createAiBackend(props: {
         clientAuthenticationMethod: 'CLIENT_SECRET_BASIC',
         onBehalfOfTokenExchangeConfig: {
           grantType: 'TOKEN_EXCHANGE',
-          tokenExchangeGrantTypeConfig: { actorTokenContent: 'M2M', actorTokenScopes: [props.mcpScope.scopeName] },
+          tokenExchangeGrantTypeConfig: { actorTokenContent: 'M2M' },
         },
       },
     },
@@ -374,22 +395,22 @@ export function createAiBackend(props: {
     gateway,
     gatewayTargetName: 'workops',
     endpoint: `https://bedrock-agentcore.${stack.region}.${stack.urlSuffix}/runtimes/${runtime.agentRuntimeId}/invocations?accountId=${stack.account}&qualifier=DEFAULT`,
-    // 要求するスコープはありません。交換したトークンは、利用者のトークンのスコープを持ちません。
+    // 業務MCPサーバーを audience にして交換します。チャットの経路の元のトークンは業務MCPサーバーのスコープを持てないため、スコープは要求しません。
     credentialProviderConfigurations: [
       GatewayCredentialProvider.fromOauthIdentityArn({
         providerArn: gatewayCredentialProvider.credentialProviderArn,
         secretArn: gatewayTokenExchangeSecret.secretArn,
         scopes: [],
-        customParameters: { subject_token_type: 'urn:ietf:params:oauth:token-type:access_token' },
+        customParameters: { subject_token_type: 'urn:ietf:params:oauth:token-type:access_token', audience: mcpServerIdentifier },
       }),
     ],
   });
-  // L2 に交換と一覧の取り方の設定がないため、L1 で書きます。
+  // L2 に交換とツールの定義の設定がないため、L1 で書きます。
   const targetResource = target.node.defaultChild;
   assert(targetResource instanceof CfnGatewayTarget);
   targetResource.addPropertyOverride('CredentialProviderConfigurations.0.CredentialProvider.OauthCredentialProvider.GrantType', 'TOKEN_EXCHANGE');
-  // 交換には利用者のトークンが要るため、ツールの一覧は、一覧を求められるたびに呼び出した利用者のトークンで取ります。
-  targetResource.addPropertyOverride('TargetConfiguration.Mcp.McpServer.ListingMode', 'DYNAMIC');
+  // Gateway は、ユーザーのトークンなしでは業務MCPサーバーからツールの一覧を取得できないため、ツールの定義をターゲットに設定します。
+  targetResource.addPropertyOverride('TargetConfiguration.Mcp.McpServer.McpToolSchema.InlinePayload', toolSchema);
   // Gateway が交換できるよう、ターゲットより先にシークレットの読み取りを許可します。
   gatewayTokenExchangeSecret.grantRead(gateway.role).applyBefore(target);
   // Gateway は、交換のたびに自分のワークロード ID で利用者のトークンを受け渡します。

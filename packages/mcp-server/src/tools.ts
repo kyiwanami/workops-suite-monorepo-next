@@ -38,7 +38,7 @@ import {
   requestWithOperationsSchema,
 } from '@workops/schema/requests';
 import { writeToolCards } from '@workops/schema/tools';
-import { db } from './connections';
+import { getDatabase } from './connections';
 
 // ツールの処理を、呼び出した利用者として実行します。利用者は、Gateway が交換したトークンの sub です。
 // 読み取りで対象が見つからないときは null が返るため、失敗にします。
@@ -53,6 +53,7 @@ async function run<T extends JSONObject>(
     throw new BusinessError('ユーザーを確認できませんでした。');
   }
   try {
+    const db = getDatabase();
     const member = await getMembership(db, sub);
     if (member === null) {
       throw new BusinessError('所属が登録されていないため、操作できません。');
