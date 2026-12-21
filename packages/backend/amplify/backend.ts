@@ -121,6 +121,7 @@ const ai = createAiBackend({
   gatewayInterceptor: app.gatewayInterceptor.resources.lambda,
   chatFunction: app.chat.resources.lambda,
 });
+app.gatewayInterceptor.addEnvironment('HARNESS_CLIENT_ID', ai.harnessClientId);
 
 // 動的クライアント登録で登録されたクライアントに、ChatGPT が認可で求めるスコープ（openid・email・Gateway の2つのスコープ）を足します。
 // 登録は、アカウントの CloudTrail の証跡が記録し、EventBridge が受けます。対象は、このユーザープールの成功した登録だけです。

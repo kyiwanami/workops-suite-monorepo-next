@@ -479,6 +479,8 @@ export function createAiBackend(props: {
 
   return {
     gatewayUrl: publicUrl,
+    // Gateway のインターセプターが、中継者として受け付けるクライアントです。
+    harnessClientId: harnessTokenExchangeClient.userPoolClientId,
     gatewayScope: gatewayOAuthScope.scopeName,
     gatewayWriteScope: gatewayWriteOAuthScope.scopeName,
     // ユーザープールの側（トークン生成前の関数）が参照しても循環しない、Gateway のスコープです。
