@@ -1,6 +1,6 @@
 import { Duration, Names, type Stack } from 'aws-cdk-lib';
 import { CfnGuardrail, CfnGuardrailVersion } from 'aws-cdk-lib/aws-bedrock';
-import { CfnHarness, type Gateway, Memory, OAuth2CredentialProvider, WorkloadIdentity } from 'aws-cdk-lib/aws-bedrockagentcore';
+import { CfnHarness, type CfnOAuth2CredentialProvider, type Gateway, Memory, OAuth2CredentialProvider, WorkloadIdentity } from 'aws-cdk-lib/aws-bedrockagentcore';
 import type { UserPool, UserPoolClient } from 'aws-cdk-lib/aws-cognito';
 import { PolicyStatement, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import type { IFunction } from 'aws-cdk-lib/aws-lambda';
@@ -63,10 +63,9 @@ export function createChatBackend(props: {
   });
   const guardrailVersion = new CfnGuardrailVersion(stack, 'ChatGuardrailVersion', { guardrailIdentifier: guardrail.attrGuardrailId });
 
-  // トークンを交換する認証情報プロバイダーを作ります。
-  // 中継者のトークンは添えず、交換用のクライアントのシークレットで認証して交換します。交換したトークンの client_id に、そのクライアントが残ります。
+  // トークンを交換する認証情報プロバイダーを作ります。交換したトークンの client_id に、交換用のクライアントが残ります。
   // 交換用のクライアントのシークレットは、Secrets Manager から読ませます。
-  const exchangeProvider = (id: string, client: UserPoolClient, secret: Secret) =>
+  const exchangeProvider = (id: string, client: UserPoolClient, secret: Secret, actor: CfnOAuth2CredentialProvider.TokenExchangeGrantTypeConfigProperty) =>
     new OAuth2CredentialProvider(stack, id, {
       credentialProviderVendor: 'CustomOauth2',
       oauth2ProviderConfigInput: {
@@ -78,18 +77,23 @@ export function createChatBackend(props: {
           clientAuthenticationMethod: 'CLIENT_SECRET_BASIC',
           onBehalfOfTokenExchangeConfig: {
             grantType: 'TOKEN_EXCHANGE',
-            tokenExchangeGrantTypeConfig: { actorTokenContent: 'NONE' },
+            tokenExchangeGrantTypeConfig: actor,
           },
         },
       },
     });
   // BFF が、利用者のトークンを Harness 用と Gateway 用のトークンに交換するプロバイダーです。
-  const credentialProvider = exchangeProvider('ChatCredentialProvider', props.tokenExchangeClient, props.tokenExchangeSecret);
+  // BFF は利用者の依頼を中継するだけのため、中継者のトークンは添えず、利用者になり代わって交換します。
+  const credentialProvider = exchangeProvider('ChatCredentialProvider', props.tokenExchangeClient, props.tokenExchangeSecret, {
+    actorTokenContent: 'NONE',
+  });
   // Harness が、BFF から受け取ったトークンを Gateway 用のトークンに交換するプロバイダーです。
+  // AI のエージェントが利用者の代わりに動くため、Harness 用のクライアントのマシン間の認可のトークンを中継者として添え、act に残します。
   const harnessCredentialProvider = exchangeProvider(
     'ChatHarnessCredentialProvider',
     props.harnessTokenExchangeClient,
     props.harnessTokenExchangeSecret,
+    { actorTokenContent: 'M2M', actorTokenScopes: [gatewayScope] },
   );
 
   // BFF が Gateway 用のトークンを交換するときに名乗るワークロードIDです。

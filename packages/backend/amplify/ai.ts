@@ -182,13 +182,15 @@ export function createAiBackend(props: {
 
   // Harness が、BFF から受け取ったトークンを Gateway 用のトークンに交換するクライアントです。
   // Gateway の読み取りのスコープだけを許し、このクライアントのトークンでは書込みのツールを呼べません。書込みは、利用者の承認のあとに BFF が実行します。
+  // 交換では、このクライアントのマシン間の認可のトークンを中継者として添えます。交換したトークンは、利用者を sub に、このクライアントを act に持ちます。
+  // マシン間の認可のトークンは宛先（aud）とチャットのスコープを持たないため、Gateway・チャットのAPI・Harness のどれにも受け付けられません。
   const harnessTokenExchangeClient = userPool.addClient('HarnessTokenExchangeClient', {
     generateSecret: true,
-    oAuth: { ...exchangeOAuth, scopes: [gatewayOAuthScope] },
+    oAuth: { flows: { clientCredentials: true }, scopes: [gatewayOAuthScope] },
   });
   const harnessTokenExchangeClientResource = harnessTokenExchangeClient.node.defaultChild;
   assert(harnessTokenExchangeClientResource instanceof CfnUserPoolClient);
-  harnessTokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_IMPERSONATION'];
+  harnessTokenExchangeClientResource.explicitAuthFlows = ['ALLOW_TOKEN_EXCHANGE_DELEGATION'];
   // Harness 用の交換のクライアントのシークレットです。Harness の認証情報プロバイダーが読みます。
   const harnessTokenExchangeSecret = new Secret(userPoolStack, 'HarnessTokenExchangeClientSecret', {
     secretObjectValue: { clientSecret: harnessTokenExchangeClient.userPoolClientSecret },
