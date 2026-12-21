@@ -79,8 +79,8 @@ export function createAiBackend(props: {
   // Gateway の公開の URL を識別子にしたリソースサーバーです。トークンを公開の URL を resource として要求すると、
   // Cognito は登録したリソースサーバーの URL だけを受け付けて、トークンの aud にその URL を入れます。
   // resource を付けた要求で発行できるのは、このリソースサーバーのスコープだけです。
-  // invoke は読み取りのツールを、write は書込みのツールを呼ぶスコープです。書込みのツールは、Gateway のポリシーが write を持つトークンだけに許します。
-  const gatewayScope = new ResourceServerScope({ scopeName: 'invoke', scopeDescription: 'Gateway の業務のツールを呼ぶ' });
+  // read は読み取りのツールを、write は書込みのツールを呼ぶスコープです。書込みのツールは、Gateway のポリシーが write を持つトークンだけに許します。
+  const gatewayScope = new ResourceServerScope({ scopeName: 'read', scopeDescription: 'Gateway の読み取りのツールを呼ぶ' });
   const gatewayWriteScope = new ResourceServerScope({ scopeName: 'write', scopeDescription: 'Gateway の書込みのツールを呼ぶ' });
   const gatewayResourceServer = userPool.addResourceServer('GatewayResourceServer', {
     identifier: publicUrl,

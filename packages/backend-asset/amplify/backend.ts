@@ -20,7 +20,7 @@ const scopes = [
   OAuthScope.EMAIL,
   OAuthScope.PROFILE,
   OAuthScope.custom('workops/chat'),
-  OAuthScope.custom(`${outputs.custom.gatewayUrl}/invoke`),
+  OAuthScope.custom(`${outputs.custom.gatewayUrl}/read`),
   OAuthScope.custom(`${outputs.custom.gatewayUrl}/write`),
 ];
 

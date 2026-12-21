@@ -49,7 +49,7 @@ export function AiConnect({ url, open, onOpenChange }: { url: string; open: bool
       name: 'ChatGPT',
       note: 'URL をコピーして、プラグインの画面を開きます。「追加」→「カスタム MCP サーバーを追加」に URL を貼り、「OAuth の詳細設定」で登録方法を「動的クライアント登録（DCR）」、基本スコープを下の値にします。作成から30秒ほど待ってから進み、サインインします。',
       // ChatGPT は登録の要求にスコープを送らないため、基本スコープに Gateway の2つのスコープを入れてもらいます。
-      scope: `${url}/invoke ${url}/write`,
+      scope: `${url}/read ${url}/write`,
       action: (
         <Button variant="outline" size="sm" asChild>
           <a

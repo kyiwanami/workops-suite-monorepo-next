@@ -39,7 +39,7 @@ export function createChatBackend(props: {
   chatScope: string;
   // Gateway の公開の URL。交換したトークンの aud に入れます。
   gatewayPublicUrl: string;
-  // Gateway のスコープの名前（<公開の URL>/invoke）
+  // Gateway のスコープの名前（<公開の URL>/read）
   gatewayScope: string;
 }) {
   const { stack, userPool, gateway, chatScope, gatewayPublicUrl, gatewayScope } = props;
