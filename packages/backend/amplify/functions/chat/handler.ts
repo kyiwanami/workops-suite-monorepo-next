@@ -1,5 +1,5 @@
 import { env } from '$amplify/env/chat';
-import { type Event, UnauthorizedException } from '@aws-sdk/client-bedrock-agentcore';
+import type { Event } from '@aws-sdk/client-bedrock-agentcore';
 import { ApplyGuardrailCommand, BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import type { MCPClient } from '@ai-sdk/mcp';
 import { streamHandle } from '@hono/aws-lambda';
@@ -78,10 +78,6 @@ app.use(async (c, next) => {
 
 app.onError((error, c) => {
   console.error(error);
-  // トークンを交換できない（期限が近い）ときは 401。画面がトークンを取り直して送り直す
-  if (error instanceof UnauthorizedException) {
-    return c.json({ message: messages.forbidden }, 401);
-  }
   return c.json({ message: messages.failed }, 500);
 });
 

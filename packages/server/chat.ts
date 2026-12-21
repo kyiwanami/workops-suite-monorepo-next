@@ -29,7 +29,7 @@ export const chatApiOrigin = (() => {
 
 // AIのパネルがチャットのAPIを呼ぶための、ログイン中の利用者のアクセストークンを返す Route Handler を、アプリのクライアントの設定で作ります。応答は保存させません。
 // トークンの Cookie は Amplify の既定で SameSite=Strict のため、ほかのサイトからの要求には付かず、proxy が 401 を返します。
-// 期限の近いトークンは BFF のトークン交換で断られるため、更新したトークンを返します。
+// BFF が交換したトークンの期限は元のトークンの期限を超えないため、AI の実行の途中で切れないように、更新したトークンを返します。
 export const createChatTokenRoute = (runWithAmplifyServerContext: NextServer.RunOperationWithContext) =>
   async function GET() {
     const accessToken = await runWithAmplifyServerContext({

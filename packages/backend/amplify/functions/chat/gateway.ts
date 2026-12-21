@@ -1,42 +1,40 @@
 import { env } from '$amplify/env/chat';
-import {
-  BedrockAgentCoreClient,
-  GetResourceOauth2TokenCommand,
-  GetWorkloadAccessTokenForJWTCommand,
-} from '@aws-sdk/client-bedrock-agentcore';
+import { CognitoIdentityProviderClient, GetDerivedTokenCommand } from '@aws-sdk/client-cognito-identity-provider';
+import { getSecret } from '@aws-lambda-powertools/parameters/secrets';
 import { createMCPClient, type MCPClient } from '@ai-sdk/mcp';
 
-const agentCore = new BedrockAgentCoreClient({ region: env.AWS_REGION });
+const cognito = new CognitoIdentityProviderClient({ region: env.AWS_REGION });
 
-// 利用者のトークンを、交換用のクライアントのトークンに交換します。交換したトークンの client_id に、交換用のクライアントが残ります。
+// ユーザーのトークンを、交換用のクライアントのトークンに Cognito で交換します。交換したトークンの client_id に、交換用のクライアントが残ります。
+// BFF はユーザーの依頼を中継するだけのため、中継者のトークンは添えず、ユーザーになり代わって交換します。
 // 画面はこのクライアントのシークレットを持たないため、Harness と Gateway を直接呼べません。
-async function exchangeToken(userToken: string, scopes: string[], customParameters: Record<string, string>) {
-  const { workloadAccessToken } = await agentCore.send(
-    new GetWorkloadAccessTokenForJWTCommand({ workloadName: env.WORKLOAD_NAME, userToken }),
-  );
-  const { accessToken } = await agentCore.send(
-    new GetResourceOauth2TokenCommand({
-      workloadIdentityToken: workloadAccessToken,
-      resourceCredentialProviderName: env.CREDENTIAL_PROVIDER_NAME,
-      scopes,
-      oauth2Flow: 'ON_BEHALF_OF_TOKEN_EXCHANGE',
-      customParameters: { subject_token_type: 'urn:ietf:params:oauth:token-type:access_token', ...customParameters },
+async function exchangeToken(userToken: string, scopes: string[], resources?: string[]) {
+  // 交換用のクライアントのシークレットです。ライブラリが読んだ値を使い回します。
+  const secret = await getSecret<{ clientSecret: string }>(env.TOKEN_EXCHANGE_SECRET_ARN, { transform: 'json' });
+  const { IssuedToken } = await cognito.send(
+    new GetDerivedTokenCommand({
+      ClientId: env.TOKEN_EXCHANGE_CLIENT_ID,
+      ClientSecret: secret?.clientSecret,
+      SubjectToken: userToken,
+      SubjectTokenType: 'ACCESS_TOKEN',
+      Scopes: scopes,
+      Resources: resources,
     }),
   );
   // 交換できなければ失敗
-  if (accessToken === undefined) {
+  if (IssuedToken === undefined) {
     throw new Error('トークンを交換できませんでした。');
   }
-  return accessToken;
+  return IssuedToken;
 }
 
 // Harness を呼ぶトークンです。Harness がこのトークンから Gateway 用のトークンを交換するため、Gateway のスコープも入れます。
 // Cognito は、宛先を付けた交換では宛先のスコープしか発行しないため、宛先を付けません。
-export const exchangeForHarness = (userToken: string) => exchangeToken(userToken, ['workops/chat', env.GATEWAY_SCOPE], {});
+export const exchangeForHarness = (userToken: string) => exchangeToken(userToken, ['workops/chat', env.GATEWAY_SCOPE]);
 
-// Gateway を直接呼ぶトークンです。宛先（aud）を Gateway の公開の URL にします。利用者の承認のあとに書込みのツールを呼ぶため、書込みのスコープも入れます。
+// Gateway を直接呼ぶトークンです。宛先（aud）を Gateway の公開の URL にします。ユーザーの承認のあとに書込みのツールを呼ぶため、書込みのスコープも入れます。
 export const exchangeForGateway = (userToken: string) =>
-  exchangeToken(userToken, [env.GATEWAY_SCOPE, env.GATEWAY_WRITE_SCOPE], { resource: env.GATEWAY_PUBLIC_URL });
+  exchangeToken(userToken, [env.GATEWAY_SCOPE, env.GATEWAY_WRITE_SCOPE], [env.GATEWAY_PUBLIC_URL]);
 
 // Gateway のツールの公開名の接頭辞です。Gateway は、ターゲット名と「___」をツール名の前に付けます。
 // 書込みのツールは、Gateway のツールと名前が重ならないように、接頭辞を外した名前で Harness に渡します。
