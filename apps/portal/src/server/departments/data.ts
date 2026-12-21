@@ -35,10 +35,9 @@ const columns = (values: z.infer<typeof departmentSchema>) => ({ ...values, note
 // 部署を登録します。作成者・更新者はログイン中の利用者です。
 export async function createDepartment(values: z.infer<typeof departmentSchema>) {
   const admin = await getAdmin();
-  const now = new Date().toISOString();
   await db
     .insert(department)
-    .values({ ...columns(values), createdAt: now, createdBy: admin.sub, updatedAt: now, updatedBy: admin.sub });
+    .values({ ...columns(values), createdBy: admin.sub, updatedBy: admin.sub });
 }
 
 // 部署を更新します。更新者はログイン中の利用者です。
@@ -46,7 +45,7 @@ export async function updateDepartment(id: string, values: z.infer<typeof depart
   const admin = await getAdmin();
   await db
     .update(department)
-    .set({ ...columns(values), updatedAt: new Date().toISOString(), updatedBy: admin.sub })
+    .set({ ...columns(values), updatedBy: admin.sub })
     .where(eq(department.id, id));
 }
 

@@ -20,9 +20,12 @@ import {
 const assetTarget = { input: assetIdSchema, value: assetDetailSchema };
 const requestTarget = { input: requestIdSchema, value: requestWithOperationsSchema };
 
-// 入力の項目の、画面の項目名です。編集の入力は項目を省略可能に、作成の入力の任意の項目は既定値に包むため、包んだ中の項目名を使います。
-export const fieldTitle = (field: z.ZodType) =>
-  z.globalRegistry.get(field instanceof z.ZodOptional || field instanceof z.ZodDefault ? field.unwrap() : field)?.title;
+// 入力の項目の、包んだ中の項目です。編集の入力は項目を省略可能に、作成の入力の任意の項目は既定値に包みます。
+export const unwrapField = (field: z.ZodType) =>
+  field instanceof z.ZodOptional || field instanceof z.ZodDefault ? field.unwrap() : field;
+
+// 入力の項目の、画面の項目名です。包んだ中の項目名を使います。
+export const fieldTitle = (field: z.ZodType) => z.globalRegistry.get(unwrapField(field))?.title;
 
 // 書込みのツールの、AIの確認カードの内容です。言葉と色は、デザインシステムの「確定ボタンの規則」に従います。
 type WriteTool = {

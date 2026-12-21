@@ -8,18 +8,15 @@ import { createServer } from './tools';
 // MCP の要求を、要求ごとに作るサーバーで処理します。セッションを持たず、結果は JSON で返します。
 const mcp = createMcpHandler(createServer, { responseMode: 'json' });
 
-// Gateway が交換したトークンだけを受け付けます。交換したトークンは、利用者を sub に、交換した中継者を act に持ちます。
-// 中継者は、Gateway 用の交換のクライアントだけを信頼します。中継者が自分でトークンを求めたこと（act.client_id と client_id の一致）と、
-// このユーザープールが発行した中継者であること（act.iss）を確かめます。鍵は実行環境の中で使い回します。
-const issuer = `https://cognito-idp.${process.env.AWS_REGION}.amazonaws.com/${process.env.USER_POOL_ID}`;
+// Gateway が交換したトークンだけを受け付けます。交換したトークンは、ユーザーを sub に、Gateway 用の交換のクライアントを act に持ちます。
+// act のない、Gateway 用の交換のクライアントのマシン間の認可のトークンは断ります。鍵は実行環境の中で使い回します。
 const verifier = CognitoJwtVerifier.create({
   userPoolId: process.env.USER_POOL_ID,
   tokenUse: 'access',
   clientId: process.env.GATEWAY_CLIENT_ID,
   customJwtCheck: ({ payload }) => {
-    const act = payload.act;
-    if (!isJsonObject(act) || act.client_id !== payload.client_id || act.iss !== issuer) {
-      throw new Error('中継者を確認できませんでした。');
+    if (!(isJsonObject(payload.act) && payload.act.client_id === process.env.GATEWAY_CLIENT_ID)) {
+      throw new Error('act を確認できませんでした。');
     }
   },
 });

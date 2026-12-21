@@ -1,4 +1,4 @@
-import { Duration, Names, type Stack } from 'aws-cdk-lib';
+import { ArnFormat, Duration, Names, type Stack } from 'aws-cdk-lib';
 import { CfnGuardrail, CfnGuardrailVersion } from 'aws-cdk-lib/aws-bedrock';
 import { CfnHarness, type Gateway, Memory, OAuth2CredentialProvider } from 'aws-cdk-lib/aws-bedrockagentcore';
 import type { UserPool, UserPoolClient } from 'aws-cdk-lib/aws-cognito';
@@ -43,7 +43,7 @@ export function createChatBackend(props: {
   gatewayScope: string;
 }) {
   const { stack, userPool, gateway, chatScope, gatewayPublicUrl, gatewayScope } = props;
-  const discoveryUrl = `https://cognito-idp.${stack.region}.amazonaws.com/${userPool.userPoolId}/.well-known/openid-configuration`;
+  const discoveryUrl = `${userPool.userPoolProviderUrl}/.well-known/openid-configuration`;
 
   // 会話の記録です。長期の記憶は使わず、30日で消します。
   const memory = new Memory(stack, 'ChatMemory', { expirationDuration: Duration.days(30) });
@@ -58,13 +58,13 @@ export function createChatBackend(props: {
       contentFiltersTierConfig: { tierName: 'STANDARD' },
     },
     crossRegionConfig: {
-      guardrailProfileArn: `arn:${stack.partition}:bedrock:${stack.region}:${stack.account}:guardrail-profile/apac.guardrail.v1:0`,
+      guardrailProfileArn: stack.formatArn({ service: 'bedrock', resource: 'guardrail-profile', resourceName: 'apac.guardrail.v1:0', arnFormat: ArnFormat.SLASH_RESOURCE_NAME }),
     },
   });
   const guardrailVersion = new CfnGuardrailVersion(stack, 'ChatGuardrailVersion', { guardrailIdentifier: guardrail.attrGuardrailId });
 
   // Harness が、BFF から受け取ったトークンを Gateway 用のトークンに交換する認証情報プロバイダーです。交換したトークンの client_id に、Harness 用の交換のクライアントが残ります。
-  // AI のエージェントがユーザーの代わりに動くため、Harness 用のクライアントのマシン間の認可のトークンを中継者として添え、act に残します。
+  // AI のエージェントがユーザーの代わりに動くため、Harness 用のクライアントのマシン間の認可のトークンを actor として添え、act に残します。
   // 交換のクライアントのシークレットは、Secrets Manager から読ませます。
   const harnessCredentialProvider = new OAuth2CredentialProvider(stack, 'ChatHarnessCredentialProvider', {
     credentialProviderVendor: 'CustomOauth2',
@@ -87,11 +87,13 @@ export function createChatBackend(props: {
   // Harness の名前は英数字と下線の40文字までです。
   const harnessName = `${Names.uniqueResourceName(stack, { maxLength: 36, separator: '' })}chat`;
   const role = new Role(stack, 'ChatHarnessRole', { assumedBy: new ServicePrincipal('bedrock-agentcore.amazonaws.com') });
-  const arn = (service: string, resource: string) => `arn:${stack.partition}:${service}:${stack.region}:${stack.account}:${resource}`;
   role.addToPolicy(
     new PolicyStatement({
       actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-      resources: [`arn:${stack.partition}:bedrock:*::foundation-model/*`, arn('bedrock', 'inference-profile/*')],
+      resources: [
+        stack.formatArn({ service: 'bedrock', region: '*', account: '', resource: 'foundation-model', resourceName: '*', arnFormat: ArnFormat.SLASH_RESOURCE_NAME }),
+        stack.formatArn({ service: 'bedrock', resource: 'inference-profile', resourceName: '*', arnFormat: ArnFormat.SLASH_RESOURCE_NAME }),
+      ],
     }),
   );
   role.addToPolicy(new PolicyStatement({ actions: ['ecr-public:GetAuthorizationToken', 'sts:GetServiceBearerToken'], resources: ['*'] }));
@@ -104,17 +106,17 @@ export function createChatBackend(props: {
   role.addToPolicy(
     new PolicyStatement({
       actions: ['logs:CreateLogGroup', 'logs:DescribeLogStreams'],
-      resources: [arn('logs', 'log-group:/aws/bedrock-agentcore/runtimes/*')],
+      resources: [stack.formatArn({ service: 'logs', resource: 'log-group', resourceName: '/aws/bedrock-agentcore/runtimes/*', arnFormat: ArnFormat.COLON_RESOURCE_NAME })],
     }),
   );
-  role.addToPolicy(new PolicyStatement({ actions: ['logs:DescribeLogGroups'], resources: [arn('logs', 'log-group:*')] }));
+  role.addToPolicy(new PolicyStatement({ actions: ['logs:DescribeLogGroups'], resources: [stack.formatArn({ service: 'logs', resource: 'log-group', resourceName: '*', arnFormat: ArnFormat.COLON_RESOURCE_NAME })] }));
   role.addToPolicy(
     new PolicyStatement({
       actions: ['logs:CreateLogStream', 'logs:PutLogEvents'],
-      resources: [arn('logs', 'log-group:/aws/bedrock-agentcore/runtimes/*:log-stream:*')],
+      resources: [stack.formatArn({ service: 'logs', resource: 'log-group', resourceName: '/aws/bedrock-agentcore/runtimes/*:log-stream:*', arnFormat: ArnFormat.COLON_RESOURCE_NAME })],
     }),
   );
-  role.addToPolicy(new PolicyStatement({ actions: ['logs:PutResourcePolicy'], resources: [arn('logs', 'log-group:/aws/bedrock-agentcore/runtimes/*')] }));
+  role.addToPolicy(new PolicyStatement({ actions: ['logs:PutResourcePolicy'], resources: [stack.formatArn({ service: 'logs', resource: 'log-group', resourceName: '/aws/bedrock-agentcore/runtimes/*', arnFormat: ArnFormat.COLON_RESOURCE_NAME })] }));
   role.addToPolicy(
     new PolicyStatement({
       actions: ['cloudwatch:PutMetricData'],
@@ -122,17 +124,17 @@ export function createChatBackend(props: {
       conditions: { StringEquals: { 'cloudwatch:namespace': 'bedrock-agentcore' } },
     }),
   );
-  const harnessWorkload = arn('bedrock-agentcore', `workload-identity-directory/default/workload-identity/harness_${harnessName}-*`);
+  const harnessWorkload = stack.formatArn({ service: 'bedrock-agentcore', resource: 'workload-identity-directory', resourceName: `default/workload-identity/harness_${harnessName}-*`, arnFormat: ArnFormat.SLASH_RESOURCE_NAME });
   role.addToPolicy(
     new PolicyStatement({
       actions: ['bedrock-agentcore:GetWorkloadAccessToken', 'bedrock-agentcore:GetWorkloadAccessTokenForJWT'],
-      resources: [arn('bedrock-agentcore', 'workload-identity-directory/default'), harnessWorkload],
+      resources: [stack.formatArn({ service: 'bedrock-agentcore', resource: 'workload-identity-directory', resourceName: 'default', arnFormat: ArnFormat.SLASH_RESOURCE_NAME }), harnessWorkload],
     }),
   );
   role.addToPolicy(
     new PolicyStatement({
       actions: ['bedrock-agentcore:GetResourceOauth2Token'],
-      resources: [arn('bedrock-agentcore', 'workload-identity-directory/default'), harnessWorkload],
+      resources: [stack.formatArn({ service: 'bedrock-agentcore', resource: 'workload-identity-directory', resourceName: 'default', arnFormat: ArnFormat.SLASH_RESOURCE_NAME }), harnessWorkload],
     }),
   );
   harnessCredentialProvider.grant(role, 'bedrock-agentcore:GetResourceOauth2Token');
@@ -202,7 +204,7 @@ export function createChatBackend(props: {
   chatFunction.addToRolePolicy(
     new PolicyStatement({
       actions: ['bedrock:ApplyGuardrail'],
-      resources: [guardrail.attrGuardrailArn, `arn:${stack.partition}:bedrock:*:${stack.account}:guardrail-profile/apac.guardrail.v1:0`],
+      resources: [guardrail.attrGuardrailArn, stack.formatArn({ service: 'bedrock', region: '*', resource: 'guardrail-profile', resourceName: 'apac.guardrail.v1:0', arnFormat: ArnFormat.SLASH_RESOURCE_NAME })],
     }),
   );
   props.tokenExchangeSecret.grantRead(chatFunction);
@@ -215,6 +217,12 @@ export function createChatBackend(props: {
     deployOptions: { throttlingRateLimit: 10, throttlingBurstLimit: 20 },
     // アカウント共通の API Gateway のログ用ロールは作らない（ログを出す設定がない）
     cloudWatchRole: false,
+    defaultCorsPreflightOptions: {
+      allowOrigins: Cors.ALL_ORIGINS,
+      allowHeaders: ['Authorization', 'Content-Type'],
+      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      statusCode: 204,
+    },
   });
   const authorizer = new CognitoUserPoolsAuthorizer(stack, 'ChatApiAuthorizer', { cognitoUserPools: [userPool] });
   const integration = new LambdaIntegration(chatFunction, { responseTransferMode: ResponseTransferMode.STREAM, timeout: Duration.minutes(6) });
@@ -223,12 +231,6 @@ export function createChatBackend(props: {
       authorizer,
       authorizationType: AuthorizationType.COGNITO,
       authorizationScopes: [chatScope],
-    });
-    resource.addCorsPreflight({
-      allowOrigins: Cors.ALL_ORIGINS,
-      allowHeaders: ['Authorization', 'Content-Type'],
-      allowMethods: ['GET', 'POST', 'OPTIONS'],
-      statusCode: 204,
     });
   };
   methods(api.root.addResource('chat'), 'POST');

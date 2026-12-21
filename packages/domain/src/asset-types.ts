@@ -46,10 +46,9 @@ export async function createAssetType(context: Context, values: z.infer<typeof a
   if (!hasRole(member, 'manager')) {
     throw roleError();
   }
-  const now = new Date().toISOString();
   const created = await db
     .insert(assetType)
-    .values({ code: values.code, ...columns(values), createdAt: now, createdBy: member.sub, updatedAt: now, updatedBy: member.sub })
+    .values({ code: values.code, ...columns(values), createdBy: member.sub, updatedBy: member.sub })
     .onConflictDoNothing()
     .returning({ id: assetType.id });
   const row = created.at(0);
@@ -67,7 +66,7 @@ export async function updateAssetType(context: Context, id: string, values: z.in
   }
   await db
     .update(assetType)
-    .set({ ...columns(values), updatedAt: new Date().toISOString(), updatedBy: member.sub })
+    .set({ ...columns(values), updatedBy: member.sub })
     .where(eq(assetType.id, id));
 }
 

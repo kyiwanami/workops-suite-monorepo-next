@@ -56,10 +56,9 @@ const appColumns = (values: z.infer<typeof appSchema>) => ({
 // アプリを登録します。作成者・更新者はログイン中の利用者です。アプリ ID がすでに使われていたら false を返します。
 export async function createApp(values: z.infer<typeof appSchema>) {
   const admin = await getAdmin();
-  const now = new Date().toISOString();
   const created = await db
     .insert(app)
-    .values({ appId: values.appId, ...appColumns(values), createdAt: now, createdBy: admin.sub, updatedAt: now, updatedBy: admin.sub })
+    .values({ appId: values.appId, ...appColumns(values), createdBy: admin.sub, updatedBy: admin.sub })
     .onConflictDoNothing()
     .returning({ appId: app.appId });
   return created.length > 0;
@@ -70,7 +69,7 @@ export async function updateApp(values: z.infer<typeof appSchema>) {
   const admin = await getAdmin();
   await db
     .update(app)
-    .set({ ...appColumns(values), updatedAt: new Date().toISOString(), updatedBy: admin.sub })
+    .set({ ...appColumns(values), updatedBy: admin.sub })
     .where(eq(app.appId, values.appId));
 }
 
@@ -91,16 +90,13 @@ const pageColumns = (values: z.infer<typeof pageSchema>) => ({
 // ページを登録します。作成者・更新者はログイン中の利用者です。ページ ID がすでに使われていたら false を返します。
 export async function createPage(values: z.infer<typeof pageSchema>) {
   const admin = await getAdmin();
-  const now = new Date().toISOString();
   const created = await db
     .insert(page)
     .values({
       appId: values.appId,
       pageId: values.pageId,
       ...pageColumns(values),
-      createdAt: now,
       createdBy: admin.sub,
-      updatedAt: now,
       updatedBy: admin.sub,
     })
     .onConflictDoNothing()
@@ -113,7 +109,7 @@ export async function updatePage(values: z.infer<typeof pageSchema>) {
   const admin = await getAdmin();
   await db
     .update(page)
-    .set({ ...pageColumns(values), updatedAt: new Date().toISOString(), updatedBy: admin.sub })
+    .set({ ...pageColumns(values), updatedBy: admin.sub })
     .where(and(eq(page.appId, values.appId), eq(page.pageId, values.pageId)));
 }
 

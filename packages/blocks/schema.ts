@@ -1,14 +1,26 @@
-import { sql } from 'drizzle-orm';
+import { assetStatuses } from '@workops/schema/assets';
+import { requestStatuses } from '@workops/schema/requests';
+import { inArray } from 'drizzle-orm';
 import { boolean, check, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 // テーブル定義をSQL生成と読み書きの型推論の共通の定義元にします。
 // 日時はData APIの戻り値に合わせて文字列で扱います。
+// 作成日時は追加のときに、更新日時は追加と更新のときに、その時点の日時を入れます。
 const commonColumns = {
-  createdAt: timestamp({ withTimezone: true, mode: 'string' }).notNull(), // 作成日時
+  createdAt: timestamp({ withTimezone: true, mode: 'string' }).notNull().$defaultFn(() => new Date().toISOString()), // 作成日時
   createdBy: text().notNull(), // 作成者の利用者識別子
-  updatedAt: timestamp({ withTimezone: true, mode: 'string' }).notNull(), // 更新日時
+  updatedAt: timestamp({ withTimezone: true, mode: 'string' }).notNull().$onUpdate(() => new Date().toISOString()), // 更新日時
   updatedBy: text().notNull(), // 更新者の利用者識別子
 };
+
+// 業務ロールの値です。弱い順に並べます。
+const roles = ['viewer', 'editor', 'manager'] as const;
+
+// 監査ログの操作の値です。
+const auditActions = ['create', 'update', 'submit', 'withdraw', 'approve', 'reject', 'return', 'delete'] as const;
+
+// 確認カードの判断の状態の値です。
+const toolApprovalStatuses = ['requested', 'approved', 'denied', 'succeeded', 'failed', 'abandoned', 'expired'] as const;
 
 // 部署
 export const department = pgTable('Department', {
@@ -33,10 +45,10 @@ export const user = pgTable('User', {
 export const userMembership = pgTable('UserMembership', {
   sub: text().primaryKey(), // 利用者識別子（Cognito sub）
   departmentId: uuid().notNull().references(() => department.id, { onDelete: 'restrict' }), // 所属部署ID
-  role: text({ enum: ['viewer', 'editor', 'manager'] }).notNull(), // 業務ロール
+  role: text({ enum: roles }).notNull(), // 業務ロール
   isAdmin: boolean().notNull().default(false), // 全体管理者区分
   ...commonColumns,
-}, () => [check('UserMembership_role', sql`"role" in ('viewer', 'editor', 'manager')`)]);
+}, table => [check('UserMembership_role', inArray(table.role, roles))]);
 
 // アプリ
 export const app = pgTable('App', {
@@ -57,11 +69,11 @@ export const page = pgTable('Page', {
   description: text(), // 説明
   relativePath: text(), // 相対パス
   iconName: text(), // アイコン
-  role: text({ enum: ['viewer', 'editor', 'manager'] }), // 閲覧に必要な最小のロール（未設定は全員）
+  role: text({ enum: roles }), // 閲覧に必要な最小のロール（未設定は全員）
   ...commonColumns,
 }, table => [
   primaryKey({ name: 'Page_pkey', columns: [table.appId, table.pageId] }),
-  check('Page_role', sql`"role" in ('viewer', 'editor', 'manager')`),
+  check('Page_role', inArray(table.role, roles)),
 ]);
 
 // 資産種別
@@ -80,10 +92,10 @@ export const asset = pgTable('Asset', {
   departmentId: uuid().notNull().references(() => department.id, { onDelete: 'restrict' }), // 所属部署ID
   name: text().notNull(), // 資産名
   assetTypeId: uuid().notNull().references(() => assetType.id, { onDelete: 'restrict' }), // 資産種別ID
-  status: text({ enum: ['inStock', 'lent', 'inRepair', 'disposed'] }).notNull(), // 資産の状態
+  status: text({ enum: assetStatuses }).notNull(), // 資産の状態
   assigneeSub: text(), // 担当者の利用者識別子
   ...commonColumns,
-}, () => [check('Asset_status', sql`"status" in ('inStock', 'lent', 'inRepair', 'disposed')`)]);
+}, table => [check('Asset_status', inArray(table.status, assetStatuses))]);
 
 // 申請種別
 export const requestType = pgTable('RequestType', {
@@ -105,7 +117,7 @@ export const request = pgTable('Request', {
   title: text().notNull(), // 件名
   description: text(), // 説明
   amount: integer(), // 金額
-  status: text({ enum: ['draft', 'submitted', 'approved', 'rejected', 'withdrawn'] }).notNull(), // 申請の状態
+  status: text({ enum: requestStatuses }).notNull(), // 申請の状態
   submittedAt: timestamp({ withTimezone: true, mode: 'string' }), // 提出日時
   approvedAt: timestamp({ withTimezone: true, mode: 'string' }), // 承認日時
   approverSub: text(), // 承認者の利用者識別子
@@ -115,7 +127,7 @@ export const request = pgTable('Request', {
   returnedAt: timestamp({ withTimezone: true, mode: 'string' }), // 差戻し日時
   returnReason: text(), // 差戻し理由
   ...commonColumns,
-}, () => [check('Request_status', sql`"status" in ('draft', 'submitted', 'approved', 'rejected', 'withdrawn')`)]);
+}, table => [check('Request_status', inArray(table.status, requestStatuses))]);
 
 // 監査ログ
 // 操作ごとに追記し、createdAt・createdByに操作日時・操作者を記録します。
@@ -123,16 +135,16 @@ export const request = pgTable('Request', {
 export const auditLog = pgTable('AuditLog', {
   id: uuid().primaryKey().defaultRandom(), // 監査ログID
   requestId: uuid().notNull(), // 対象申請ID
-  action: text({ enum: ['create', 'update', 'submit', 'withdraw', 'approve', 'reject', 'return', 'delete'] }).notNull(), // 操作
-  previousStatus: text({ enum: ['draft', 'submitted', 'approved', 'rejected', 'withdrawn'] }), // 操作前の状態
-  newStatus: text({ enum: ['draft', 'submitted', 'approved', 'rejected', 'withdrawn'] }), // 操作後の状態
+  action: text({ enum: auditActions }).notNull(), // 操作
+  previousStatus: text({ enum: requestStatuses }), // 操作前の状態
+  newStatus: text({ enum: requestStatuses }), // 操作後の状態
   reason: text(), // 理由
   createdAt: timestamp({ withTimezone: true, mode: 'string' }).notNull(), // 操作日時
   createdBy: text().notNull(), // 操作者の利用者識別子
-}, () => [
-  check('AuditLog_action', sql`"action" in ('create', 'update', 'submit', 'withdraw', 'approve', 'reject', 'return', 'delete')`),
-  check('AuditLog_previousStatus', sql`"previousStatus" in ('draft', 'submitted', 'approved', 'rejected', 'withdrawn')`),
-  check('AuditLog_newStatus', sql`"newStatus" in ('draft', 'submitted', 'approved', 'rejected', 'withdrawn')`),
+}, table => [
+  check('AuditLog_action', inArray(table.action, auditActions)),
+  check('AuditLog_previousStatus', inArray(table.previousStatus, requestStatuses)),
+  check('AuditLog_newStatus', inArray(table.newStatus, requestStatuses)),
 ]);
 
 // 確認カードの判断
@@ -145,8 +157,8 @@ export const toolApproval = pgTable('ToolApproval', {
   conversationId: uuid().notNull(), // 会話のID
   toolName: text().notNull(), // ツール名
   input: jsonb().notNull(), // ツール呼び出しの入力
-  status: text({ enum: ['requested', 'approved', 'denied', 'succeeded', 'failed', 'abandoned', 'expired'] }).notNull(), // 状態
+  status: text({ enum: toolApprovalStatuses }).notNull(), // 状態
   target: jsonb(), // 確認カードを表示した時点の対象の値（読み取りツールの結果）。対象のない新規作成のツールでは空
   names: jsonb(), // 確認カードの入力の ID の項目の名前（読み取りツールで引いた値）。ID の項目がないツールでは空
   ...commonColumns,
-}, () => [check('ToolApproval_status', sql`"status" in ('requested', 'approved', 'denied', 'succeeded', 'failed', 'abandoned', 'expired')`)]);
+}, table => [check('ToolApproval_status', inArray(table.status, toolApprovalStatuses))]);

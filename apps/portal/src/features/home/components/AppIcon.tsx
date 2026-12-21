@@ -1,9 +1,9 @@
 'use client';
 
-import { DynamicIcon, iconNames } from 'lucide-react/dynamic';
+import { DynamicIcon, type IconName, iconNames } from 'lucide-react/dynamic';
 
 // 登録されたアイコン名が、lucide のアイコン名かを確かめます。
-const isIconName = (name: string | null): name is (typeof iconNames)[number] =>
+const isIconName = (name: string | null): name is IconName =>
   iconNames.some((iconName) => iconName === name);
 
 // アプリのタイルに出すアイコンです。lucide にない名前のときは何も出しません。

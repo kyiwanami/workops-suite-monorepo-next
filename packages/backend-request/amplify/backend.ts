@@ -1,5 +1,6 @@
 import { defineBackend } from '@aws-amplify/backend';
 import outputs from '@workops/backend/outputs';
+import { ArnFormat } from 'aws-cdk-lib';
 import { CfnManagedLoginBranding, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import { Rule } from 'aws-cdk-lib/aws-events';
 import { AwsApi } from 'aws-cdk-lib/aws-events-targets';
@@ -86,7 +87,12 @@ if (process.env.AWS_APP_ID !== undefined) {
         policyStatement: new PolicyStatement({
           actions: ['amplify:StartJob'],
           resources: [
-            `arn:aws:amplify:${buildStack.region}:${buildStack.account}:apps/${process.env.AWS_APP_ID}/branches/${process.env.AWS_BRANCH}/jobs/*`,
+            buildStack.formatArn({
+              service: 'amplify',
+              resource: 'apps',
+              resourceName: `${process.env.AWS_APP_ID}/branches/${process.env.AWS_BRANCH}/jobs/*`,
+              arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+            }),
           ],
         }),
       }),

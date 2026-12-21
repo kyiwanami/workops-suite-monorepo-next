@@ -39,8 +39,8 @@ function DepartmentForm({
     defaultValues: {
       code: department?.code ?? '',
       name: department?.name ?? '',
-      // 表示順の空欄は NaN で表します。
-      sortOrder: department?.sortOrder ?? Number.NaN,
+      // 表示順は、新規登録では入れず、空欄で始めます。
+      ...(department !== null && { sortOrder: department.sortOrder }),
       notes: department?.notes ?? '',
     },
   });
@@ -82,24 +82,11 @@ function DepartmentForm({
             </Field>
           )}
         />
-        <Controller
-          name="sortOrder"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <Field data-invalid={fieldState.invalid}>
-              <FieldLabel htmlFor={field.name}>表示順</FieldLabel>
-              <Input
-                {...field}
-                id={field.name}
-                type="number"
-                className="font-mono"
-                value={Number.isNaN(field.value) ? '' : field.value}
-                onChange={(event) => field.onChange(event.target.valueAsNumber)}
-              />
-              <FieldError errors={[fieldState.error]} />
-            </Field>
-          )}
-        />
+        <Field data-invalid={form.formState.errors.sortOrder !== undefined}>
+          <FieldLabel htmlFor="sortOrder">表示順</FieldLabel>
+          <Input {...form.register('sortOrder', { valueAsNumber: true })} id="sortOrder" type="number" className="font-mono" />
+          <FieldError errors={[form.formState.errors.sortOrder]} />
+        </Field>
         <Controller
           name="notes"
           control={form.control}

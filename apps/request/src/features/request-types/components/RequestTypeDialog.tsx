@@ -34,8 +34,8 @@ function RequestTypeForm({ requestType, onSaved }: { requestType: RequestTypeRow
       code: requestType?.code ?? '',
       name: requestType?.name ?? '',
       description: requestType?.description ?? '',
-      // 表示順の空欄は NaN で表します。
-      sortOrder: requestType?.sortOrder ?? Number.NaN,
+      // 表示順は、新規登録では入れず、空欄で始めます。
+      ...(requestType !== null && { sortOrder: requestType.sortOrder }),
     },
   });
   return (
@@ -90,24 +90,11 @@ function RequestTypeForm({ requestType, onSaved }: { requestType: RequestTypeRow
             </Field>
           )}
         />
-        <Controller
-          name="sortOrder"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <Field data-invalid={fieldState.invalid}>
-              <FieldLabel htmlFor={field.name}>表示順</FieldLabel>
-              <Input
-                {...field}
-                id={field.name}
-                type="number"
-                className="font-mono"
-                value={Number.isNaN(field.value) ? '' : field.value}
-                onChange={(event) => field.onChange(event.target.valueAsNumber)}
-              />
-              <FieldError errors={[fieldState.error]} />
-            </Field>
-          )}
-        />
+        <Field data-invalid={form.formState.errors.sortOrder !== undefined}>
+          <FieldLabel htmlFor="sortOrder">表示順</FieldLabel>
+          <Input {...form.register('sortOrder', { valueAsNumber: true })} id="sortOrder" type="number" className="font-mono" />
+          <FieldError errors={[form.formState.errors.sortOrder]} />
+        </Field>
       </FieldGroup>
       {requestType !== null && requestType.requestCount > 0 && (
         <p className="text-sm text-muted-foreground">この種別を使っている申請が {requestType.requestCount} 件あるため、削除できません。</p>

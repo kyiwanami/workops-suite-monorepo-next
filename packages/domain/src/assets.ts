@@ -132,7 +132,6 @@ export async function createAsset(context: Context, values: z.infer<typeof asset
       throw assigneeError();
     }
   }
-  const now = new Date().toISOString();
   const created = await db
     .insert(asset)
     .values({
@@ -141,9 +140,7 @@ export async function createAsset(context: Context, values: z.infer<typeof asset
       assetTypeId: values.assetTypeId,
       status: values.status,
       assigneeSub: values.assigneeSub,
-      createdAt: now,
       createdBy: member.sub,
-      updatedAt: now,
       updatedBy: member.sub,
     })
     .returning({ id: asset.id });
@@ -165,7 +162,6 @@ export async function updateAsset(context: Context, id: string, values: AssetCha
       assetTypeId: values.assetTypeId,
       status: values.status,
       assigneeSub,
-      updatedAt: new Date().toISOString(),
       updatedBy: member.sub,
     })
     .where(

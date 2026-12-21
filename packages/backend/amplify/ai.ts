@@ -186,7 +186,7 @@ export function createAiBackend(props: {
 
   // Harness が、BFF から受け取ったトークンを Gateway 用のトークンに交換するクライアントです。
   // Gateway の読み取りのスコープだけを許し、このクライアントのトークンでは書込みのツールを呼べません。書込みは、利用者の承認のあとに BFF が実行します。
-  // 交換では、このクライアントのマシン間の認可のトークンを中継者として添えます。交換したトークンは、利用者を sub に、このクライアントを act に持ちます。
+  // 交換では、このクライアントのマシン間の認可のトークンを actor として添えます。交換したトークンは、ユーザーを sub に、このクライアントを act に持ちます。
   // マシン間の認可のトークンは宛先（aud）とチャットのスコープを持たないため、Gateway・チャットのAPI・Harness のどれにも受け付けられません。
   const harnessTokenExchangeClient = userPool.addClient('HarnessTokenExchangeClient', {
     generateSecret: true,
@@ -201,7 +201,7 @@ export function createAiBackend(props: {
   });
 
   // Gateway が、受け取った利用者のトークンを業務MCPサーバー用のトークンに交換するクライアントです。
-  // 交換では、このクライアントのマシン間の認可のトークンを中継者として添えます。交換したトークンは、利用者を sub に、このクライアントを act に持ちます。
+  // 交換では、このクライアントのマシン間の認可のトークンを actor として添えます。交換したトークンは、ユーザーを sub に、このクライアントを act に持ちます。
   // マシン間の認可のトークンに入るのは、どの受け手も受け付けないスコープだけです。交換したトークンのスコープは、利用者のトークンとの重なりで空になります。
   const gatewayTokenExchangeClient = userPool.addClient('GatewayTokenExchangeClient', {
     generateSecret: true,
@@ -296,9 +296,9 @@ export function createAiBackend(props: {
     protocolConfiguration: GatewayProtocol.mcp({
       supportedVersions: [MCPProtocolVersion.MCP_2025_11_25, MCPProtocolVersion.MCP_2026_07_28],
     }),
-    authorizerConfiguration: GatewayAuthorizer.usingCustomJwt({
-      discoveryUrl: `https://cognito-idp.${stack.region}.amazonaws.com/${userPool.userPoolId}/.well-known/openid-configuration`,
-      allowedAudience: [publicUrl],
+    authorizerConfiguration: GatewayAuthorizer.usingCognito({
+      userPool,
+      allowedAudiences: [publicUrl],
       allowedScopes: [gatewayOAuthScope.scopeName, gatewayWriteOAuthScope.scopeName],
     }),
     interceptorConfigurations: [LambdaInterceptor.forRequest(props.gatewayInterceptor, { passRequestHeaders: true })],
@@ -321,7 +321,7 @@ export function createAiBackend(props: {
     // UpdateApp はリライトをまとめて置き換えるため、Amplify の既定のリライト（/<*>）も含めます。
     const appId = process.env.AWS_APP_ID;
     assert(appId !== undefined);
-    const gatewayOrigin = `https://${Fn.select(2, Fn.split('/', gateway.gatewayUrl))}`;
+    const gatewayOrigin = `https://${Fn.parseDomainName(gateway.gatewayUrl)}`;
     new AwsCustomResource(stack, 'HostingRewrites', {
       onUpdate: {
         service: 'Amplify',
@@ -350,12 +350,12 @@ export function createAiBackend(props: {
   }
 
   // Gateway が、利用者のトークンを業務MCPサーバー用のトークンに交換する認証情報プロバイダーです。
-  // 中継者として、Gateway 用の交換のクライアントのマシン間の認可のトークンを添えます。
+  // actor として、Gateway 用の交換のクライアントのマシン間の認可のトークンを添えます。
   const gatewayCredentialProvider = new OAuth2CredentialProvider(stack, 'McpServerCredentialProvider', {
     credentialProviderVendor: 'CustomOauth2',
     oauth2ProviderConfigInput: {
       customOauth2ProviderConfig: {
-        oauthDiscovery: { discoveryUrl: `https://cognito-idp.${stack.region}.amazonaws.com/${userPool.userPoolId}/.well-known/openid-configuration` },
+        oauthDiscovery: { discoveryUrl: `${userPool.userPoolProviderUrl}/.well-known/openid-configuration` },
         clientId: gatewayTokenExchangeClient.userPoolClientId,
         clientSecretSource: 'EXTERNAL',
         clientSecretConfig: { secretId: gatewayTokenExchangeSecret.secretArn, jsonKey: 'clientSecret' },
@@ -369,12 +369,11 @@ export function createAiBackend(props: {
   });
 
   // 業務MCPサーバーを Gateway のツールの提供元にします。ターゲットの名前がツールの公開名の接頭辞になります。
-  // URL の中の Runtime の ARN は、URL エンコードした形で書きます。
-  const encodedRuntimeArn = `arn%3A${stack.partition}%3Abedrock-agentcore%3A${stack.region}%3A${stack.account}%3Aruntime%2F${runtime.agentRuntimeId}`;
+  // Runtime は ID とアカウントで指定します。
   const target = GatewayTarget.forMcpServer(stack, 'McpServerTarget', {
     gateway,
     gatewayTargetName: 'workops',
-    endpoint: `https://bedrock-agentcore.${stack.region}.amazonaws.com/runtimes/${encodedRuntimeArn}/invocations?qualifier=DEFAULT`,
+    endpoint: `https://bedrock-agentcore.${stack.region}.${stack.urlSuffix}/runtimes/${runtime.agentRuntimeId}/invocations?accountId=${stack.account}&qualifier=DEFAULT`,
     // 要求するスコープはありません。交換したトークンは、利用者のトークンのスコープを持ちません。
     credentialProviderConfigurations: [
       GatewayCredentialProvider.fromOauthIdentityArn({
@@ -480,7 +479,7 @@ export function createAiBackend(props: {
 
   return {
     gatewayUrl: publicUrl,
-    // Gateway のインターセプターが、中継者として受け付けるクライアントです。
+    // Gateway のインターセプターが、act として受け付けるクライアントです。
     harnessClientId: harnessTokenExchangeClient.userPoolClientId,
     gatewayScope: gatewayOAuthScope.scopeName,
     gatewayWriteScope: gatewayWriteOAuthScope.scopeName,

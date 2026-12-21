@@ -12,11 +12,8 @@ import type { Context } from './context';
 
 // 共有のユーザープールのユーザーを全件読みます。
 export async function listCognitoUsers(cognito: CognitoIdentityProviderClient, userPoolId: string) {
-  const users: UserType[] = [];
-  for await (const output of paginateListUsers({ client: cognito }, { UserPoolId: userPoolId })) {
-    users.push(...(output.Users ?? []));
-  }
-  return users;
+  const pages = await Array.fromAsync(paginateListUsers({ client: cognito }, { UserPoolId: userPoolId }));
+  return pages.flatMap((output) => output.Users ?? []);
 }
 
 // Cognito のユーザーの属性から、指定した名前の値を取り出します。
@@ -49,7 +46,6 @@ async function saveUsers(db: AwsDataApiPgDatabase, cognitoUsers: UserType[]) {
   if (cognitoUsers.length === 0) {
     return;
   }
-  const now = new Date().toISOString();
   await db
     .insert(user)
     .values(
@@ -58,15 +54,18 @@ async function saveUsers(db: AwsDataApiPgDatabase, cognitoUsers: UserType[]) {
         name: attribute(cognitoUser.Attributes, 'name') ?? null,
         email: requiredAttribute(cognitoUser.Attributes, 'email'),
         enabled: cognitoUser.Enabled === true,
-        createdAt: now,
         createdBy: syncActor,
-        updatedAt: now,
         updatedBy: syncActor,
       })),
     )
     .onConflictDoUpdate({
       target: user.sub,
-      set: { name: sql`excluded."name"`, email: sql`excluded."email"`, enabled: sql`excluded."enabled"`, updatedAt: now, updatedBy: syncActor },
+      set: {
+        name: sql`excluded.${sql.identifier(user.name.name)}`,
+        email: sql`excluded.${sql.identifier(user.email.name)}`,
+        enabled: sql`excluded.${sql.identifier(user.enabled.name)}`,
+        updatedBy: syncActor,
+      },
     });
 }
 

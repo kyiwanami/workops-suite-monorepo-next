@@ -37,7 +37,7 @@ export function AppTiles({ apps }: { apps: AppRow[] }) {
               {app.pages.map((page) => (
                 <li key={page.pageId} className="border-b last:border-b-0">
                   <a
-                    href={`${app.urlDomain}${page.relativePath ?? ''}`}
+                    href={new URL(page.relativePath ?? '', app.urlDomain).href}
                     target="_blank"
                     rel="noreferrer"
                     className="flex items-center gap-3 px-4 py-3 no-underline transition-colors duration-150 ease-out hover:bg-muted/50"

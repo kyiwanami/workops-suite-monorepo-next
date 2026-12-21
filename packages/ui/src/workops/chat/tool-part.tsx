@@ -5,10 +5,11 @@ import { Badge } from '@workops/ui/components/badge';
 import { Button } from '@workops/ui/components/button';
 import { Spinner } from '@workops/ui/components/spinner';
 import { assetStatusBadges, formatAmount, formatDateTime, requestStatusBadges } from '@workops/ui/lib/labels';
-import { fieldTitle, writeTools } from '@workops/schema/tools';
+import { fieldTitle, unwrapField, writeTools } from '@workops/schema/tools';
 import type { ChatAddToolApproveResponseFunction, DynamicToolUIPart, JSONValue } from 'ai';
 import { ArrowRightIcon, CircleAlertIcon, CircleCheckIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { z } from 'zod';
 
 // ツールの表示名です。Gateway のツールの title を AI SDK がツールのメタデータに入れます。
 export function toolTitle(part: DynamicToolUIPart) {
@@ -49,16 +50,16 @@ function formatValue(name: string, value: JSONValue | undefined): ReactNode {
   return String(value);
 }
 
-// ID の項目かです。
-const isIdField = (name: string) => nameFields.has(name) || name.endsWith('Id');
+// ID の項目かです。ID の項目は、名前の項目がある項目と、UUID の項目です。
+const isIdField = (name: string, field: z.ZodType) => nameFields.has(name) || unwrapField(field) instanceof z.ZodUUID;
 
 // 入力の値の表示です。ID の項目は、BFF が引いた名前を出します。名前を引けなかった ID の項目は、変更後の値では「変更します」と書きます。
-function inputValue(name: string, value: JSONValue | undefined, names: Map<string, string>): ReactNode {
+function inputValue(name: string, field: z.ZodType, value: JSONValue | undefined, names: Map<string, string>): ReactNode {
   const named = names.get(name);
   if (named !== undefined) {
     return named;
   }
-  if (isIdField(name) && value !== null) {
+  if (isIdField(name, field) && value !== null) {
     return '変更します';
   }
   return formatValue(name, value);
@@ -94,14 +95,14 @@ function cardRows(part: DynamicToolUIPart, target: JSONValue | undefined, names:
   // 入力に渡された項目です。編集では、変える項目だけが渡されます。
   const fields = Object.entries(card.input.shape)
     .filter(([name]) => values.has(name))
-    .map(([name, field]) => ({ name, label: fieldTitle(field) ?? name }));
+    .map(([name, field]) => ({ name, field, label: fieldTitle(field) ?? name }));
   // ID の項目は、名前を引けたものだけを出し、ID そのものは出しません。
-  const inputRows = fields.flatMap(({ name, label }) => {
+  const inputRows = fields.flatMap(({ name, field, label }) => {
     const named = names.get(name);
     if (named !== undefined) {
       return [{ label, value: named }];
     }
-    return isIdField(name) ? [] : [{ label, value: formatValue(name, values.get(name)) }];
+    return isIdField(name, field) ? [] : [{ label, value: formatValue(name, values.get(name)) }];
   });
   if (card.target === null) {
     return inputRows;
@@ -124,13 +125,13 @@ function cardRows(part: DynamicToolUIPart, target: JSONValue | undefined, names:
   // 対象のIDの項目は出しません。対象にない項目は入力を出し、対象と違う項目だけ「変更前 → 変更後」を出します。
   const current = new Map(Object.entries(parsed.data));
   const idFields = new Set(Object.keys(card.target.input.shape));
-  for (const { name, label } of fields) {
+  for (const { name, field, label } of fields) {
     if (idFields.has(name)) {
       continue;
     }
     if (!current.has(name)) {
       const named = names.get(name);
-      if (named !== undefined || !isIdField(name)) {
+      if (named !== undefined || !isIdField(name, field)) {
         rows.push({ label, value: named ?? formatValue(name, values.get(name)) });
       }
       continue;
@@ -139,7 +140,7 @@ function cardRows(part: DynamicToolUIPart, target: JSONValue | undefined, names:
       continue;
     }
     const before = formatValue(name, current.get(nameFields.get(name) ?? name));
-    rows.push({ label, value: <Change before={before} after={inputValue(name, values.get(name), names)} /> });
+    rows.push({ label, value: <Change before={before} after={inputValue(name, field, values.get(name), names)} /> });
   }
 
   const status = <StatusBadge status={String(current.get('status'))} />;

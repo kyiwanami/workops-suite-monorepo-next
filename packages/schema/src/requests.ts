@@ -71,9 +71,12 @@ export const requestConditionsSchema = z.object({
 // 申請の一覧の検索条件の型です。
 export type RequestConditions = z.infer<typeof requestConditionsSchema>;
 
+// 申請の状態の値です。DB の列の定義にも使います。
+export const requestStatuses = ['draft', 'submitted', 'approved', 'rejected', 'withdrawn'] as const;
+
 // 申請の状態です。
 export const requestStatus = z
-  .enum(['draft', 'submitted', 'approved', 'rejected', 'withdrawn'])
+  .enum(requestStatuses)
   .meta({ description: '申請の状態。draft：下書き、submitted：提出済み、approved：承認済み、rejected：却下済み、withdrawn：取下げ済み' });
 
 // 申請の一覧の1件です。

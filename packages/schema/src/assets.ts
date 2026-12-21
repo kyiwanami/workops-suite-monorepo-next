@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
-// 資産の状態です。在庫・貸出中・修理中・廃棄済みです。
+// 資産の状態の値です。在庫・貸出中・修理中・廃棄済みです。DB の列の定義にも使います。
+export const assetStatuses = ['inStock', 'lent', 'inRepair', 'disposed'] as const;
+
+// 資産の状態です。
 export const assetStatus = z
-  .enum(['inStock', 'lent', 'inRepair', 'disposed'])
+  .enum(assetStatuses)
   .meta({ title: '状態', description: '資産の状態' });
 
 // 資産の担当者です。未割当は null です。

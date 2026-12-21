@@ -46,25 +46,19 @@ export const sessionId = (sub: string, conversationId: string) => `${sub}_${conv
 
 // 利用者の会話の一覧です。新しい順に返します。
 export async function listConversations(sub: string) {
-  const conversations = [];
-  for await (const page of paginateListSessions({ client: agentCore }, { memoryId: env.MEMORY_ID, actorId: sub })) {
-    for (const session of page.sessionSummaries ?? []) {
-      conversations.push({ conversationId: session.sessionId?.slice(sub.length + 1), createdAt: session.createdAt });
-    }
-  }
-  return conversations.sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
+  const pages = await Array.fromAsync(paginateListSessions({ client: agentCore }, { memoryId: env.MEMORY_ID, actorId: sub }));
+  return pages
+    .flatMap((page) => page.sessionSummaries ?? [])
+    .map((session) => ({ conversationId: session.sessionId?.slice(sub.length + 1), createdAt: session.createdAt }))
+    .sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
 }
 
 // 会話のイベントを、古い順に返します。
 export async function listEvents(sub: string, conversationId: string) {
-  const events: Event[] = [];
-  for await (const page of paginateListEvents(
-    { client: agentCore },
-    { memoryId: env.MEMORY_ID, actorId: sub, sessionId: sessionId(sub, conversationId), includePayloads: true },
-  )) {
-    events.push(...(page.events ?? []));
-  }
-  return events.sort((a, b) => Number(a.eventTimestamp) - Number(b.eventTimestamp));
+  const pages = await Array.fromAsync(
+    paginateListEvents({ client: agentCore }, { memoryId: env.MEMORY_ID, actorId: sub, sessionId: sessionId(sub, conversationId), includePayloads: true }),
+  );
+  return pages.flatMap((page) => page.events ?? []).sort((a, b) => Number(a.eventTimestamp) - Number(b.eventTimestamp));
 }
 
 // 会話のイベントから、発話を古い順に取り出します。

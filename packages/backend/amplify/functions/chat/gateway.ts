@@ -6,7 +6,7 @@ import { createMCPClient, type MCPClient } from '@ai-sdk/mcp';
 const cognito = new CognitoIdentityProviderClient({ region: env.AWS_REGION });
 
 // ユーザーのトークンを、交換用のクライアントのトークンに Cognito で交換します。交換したトークンの client_id に、交換用のクライアントが残ります。
-// BFF はユーザーの依頼を中継するだけのため、中継者のトークンは添えず、ユーザーになり代わって交換します。
+// BFF はユーザーの依頼を中継するだけのため、actor のトークンは添えず、ユーザーになり代わって交換します（Impersonation）。
 // 画面はこのクライアントのシークレットを持たないため、Harness と Gateway を直接呼べません。
 async function exchangeToken(userToken: string, scopes: string[], resources?: string[]) {
   // 交換用のクライアントのシークレットです。ライブラリが読んだ値を使い回します。

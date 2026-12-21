@@ -14,13 +14,12 @@ export async function recordToolDecisions(
   sub: string,
   decisions: Array<{ toolUseId: string; status: 'approved' | 'denied' }>,
 ) {
-  const now = new Date().toISOString();
   try {
     return await db.transaction(async (tx) => {
       for (const decision of decisions) {
         const updated = await tx
           .update(toolApproval)
-          .set({ status: decision.status, updatedAt: now, updatedBy: sub })
+          .set({ status: decision.status, updatedBy: sub })
           .where(and(eq(toolApproval.toolUseId, decision.toolUseId), eq(toolApproval.status, 'requested')))
           .returning({ toolUseId: toolApproval.toolUseId });
         if (updated.length === 0) {
@@ -42,7 +41,7 @@ export async function recordToolDecisions(
 export async function closeToolRequests(db: AwsDataApiPgDatabase, sub: string, toolUseIds: string[], status: 'abandoned' | 'expired') {
   await db
     .update(toolApproval)
-    .set({ status, updatedAt: new Date().toISOString(), updatedBy: sub })
+    .set({ status, updatedBy: sub })
     .where(and(inArray(toolApproval.toolUseId, toolUseIds), eq(toolApproval.status, 'requested')));
 }
 
@@ -50,7 +49,7 @@ export async function closeToolRequests(db: AwsDataApiPgDatabase, sub: string, t
 export async function recordToolResult(db: AwsDataApiPgDatabase, sub: string, toolUseId: string, status: 'succeeded' | 'failed') {
   await db
     .update(toolApproval)
-    .set({ status, updatedAt: new Date().toISOString(), updatedBy: sub })
+    .set({ status, updatedBy: sub })
     .where(and(eq(toolApproval.toolUseId, toolUseId), eq(toolApproval.status, 'approved')));
 }
 

@@ -23,7 +23,7 @@ export function AppHeader({
   const affiliation =
     membership && `${membership.departmentName}・${membership.isAdmin ? '全体管理者' : roleLabels[membership.role]}`;
   // 全体管理者だけに出す「管理」の行き先です。ポータルのユーザー管理を開きます。
-  const adminUrl = membership?.isAdmin && portal ? `${portal.urlDomain}/admin/users` : null;
+  const adminUrl = membership?.isAdmin && portal ? new URL('/admin/users', portal.urlDomain).href : null;
   return (
     <header className="flex h-14 items-center gap-4 border-b bg-card px-4">
       <a href={portal?.urlDomain} className="flex items-center gap-2 text-base font-bold whitespace-nowrap text-foreground no-underline transition-opacity duration-150 ease-out hover:opacity-80">

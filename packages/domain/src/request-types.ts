@@ -49,10 +49,9 @@ export async function createRequestType(context: Context, values: z.infer<typeof
   if (!hasRole(member, 'manager')) {
     throw roleError();
   }
-  const now = new Date().toISOString();
   const created = await db
     .insert(requestType)
-    .values({ ...columns(values), createdAt: now, createdBy: member.sub, updatedAt: now, updatedBy: member.sub })
+    .values({ ...columns(values), createdBy: member.sub, updatedBy: member.sub })
     .returning({ id: requestType.id });
   return created[0].id;
 }
@@ -65,7 +64,7 @@ export async function updateRequestType(context: Context, id: string, values: z.
   }
   await db
     .update(requestType)
-    .set({ ...columns(values), updatedAt: new Date().toISOString(), updatedBy: member.sub })
+    .set({ ...columns(values), updatedBy: member.sub })
     .where(eq(requestType.id, id));
 }
 

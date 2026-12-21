@@ -7,6 +7,7 @@ import {
   AdminGetUserCommand,
   UserNotFoundException,
   UsernameExistsException,
+  UserStatusType,
 } from '@aws-sdk/client-cognito-identity-provider';
 import { cognito, userPoolId } from '@workops/server/cognito';
 import * as departments from '@workops/domain/departments';
@@ -39,11 +40,11 @@ export type UserDetail = {
 };
 
 // Cognito のユーザーの有効区分と状態から、アカウントの状態を決めます。
-const statusOf = (enabled: boolean | undefined, userStatus: string | undefined): AccountStatus => {
+const statusOf = (enabled: boolean | undefined, userStatus: UserStatusType | undefined): AccountStatus => {
   if (enabled === false) {
     return 'disabled';
   }
-  return userStatus === 'FORCE_CHANGE_PASSWORD' ? 'invited' : 'active';
+  return userStatus === UserStatusType.FORCE_CHANGE_PASSWORD ? 'invited' : 'active';
 };
 
 // 所属を部署名と一緒に、利用者識別子ごとに返します。
@@ -123,12 +124,11 @@ export async function getUser(sub: string): Promise<UserDetail> {
 // 所属（部署・ロール・全体管理者）を登録または更新します。作成者・更新者はログイン中の利用者です。
 export async function saveMembership(values: z.infer<typeof membershipSchema>) {
   const admin = await getAdmin();
-  const now = new Date().toISOString();
   const columns = { departmentId: values.departmentId, role: values.role, isAdmin: values.isAdmin };
   await db
     .insert(userMembership)
-    .values({ sub: values.sub, ...columns, createdAt: now, createdBy: admin.sub, updatedAt: now, updatedBy: admin.sub })
-    .onConflictDoUpdate({ target: userMembership.sub, set: { ...columns, updatedAt: now, updatedBy: admin.sub } });
+    .values({ sub: values.sub, ...columns, createdBy: admin.sub, updatedBy: admin.sub })
+    .onConflictDoUpdate({ target: userMembership.sub, set: { ...columns, updatedBy: admin.sub } });
 }
 
 // ユーザーを作成して招待メールを送ります。作成したユーザーの利用者識別子を返し、メールのユーザーがすでにいるときは null を返します。

@@ -37,7 +37,7 @@ export const createUserQueries = (runWithAmplifyServerContext: NextServer.RunOpe
     const member = await getMembership();
     if (member === null) {
       const portal = (await getApps()).find((app) => app.appId === 'portal');
-      redirect(`${portal?.urlDomain}/setup-required`);
+      redirect(new URL('/setup-required', portal?.urlDomain).href);
     }
     return member;
   };

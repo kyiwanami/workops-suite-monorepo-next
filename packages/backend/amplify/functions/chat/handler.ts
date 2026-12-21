@@ -25,7 +25,9 @@ import {
 } from 'ai';
 import type { APIGatewayProxyWithCognitoAuthorizerEvent } from 'aws-lambda';
 import { Hono } from 'hono';
+import { bearerAuth } from 'hono/bearer-auth';
 import { cors } from 'hono/cors';
+import { HTTPException } from 'hono/http-exception';
 import { validator } from 'hono/validator';
 import { connectGateway, exchangeForGateway, exchangeForHarness, listGatewayTools } from './gateway';
 import { readNames, readTarget } from './cards';
@@ -44,7 +46,6 @@ const db = createDatabase({
 const allowedOrigins = listAppUrls(db).then((urls) => new Set(urls.map((url) => new URL(url).origin)));
 
 const messages = {
-  forbidden: '利用者を確認できませんでした。',
   invalid: '依頼の内容を確認してください。',
   blocked: 'この依頼には対応できません。依頼の内容を見直してください。',
   conflict: '確認待ちの操作が見つからないか、すでに判断済みか、期限が切れています。',
@@ -58,25 +59,29 @@ const log = (entry: object) => console.log(JSON.stringify(entry));
 
 // チャットのAPIです。画面とは AI SDK の UI Message Stream Protocol でやり取りし、回答を逐次返します。
 // 書込みのツールは、AI SDK のツールの承認（確認カード）で利用者が承認してから実行します。
-const app = new Hono<{ Bindings: { event: APIGatewayProxyWithCognitoAuthorizerEvent }; Variables: { sub: string; userToken: string } }>();
+// API Gateway のイベントと、認証のあとに持つユーザーとトークンです。
+type ChatEnv = { Bindings: { event: APIGatewayProxyWithCognitoAuthorizerEvent }; Variables: { sub: string; userToken: string } };
+const app = new Hono<ChatEnv>();
 
 // 登録したアプリのオリジンだけ許可する
 app.use(cors({ origin: async (origin) => ((await allowedOrigins).has(origin) ? origin : null), exposeHeaders: ['x-vercel-ai-ui-message-stream'] }));
 
-// API Gateway が確かめたトークンから、ユーザーとトークンを取り出します。
-app.use(async (c, next) => {
-  const { sub } = c.env.event.requestContext.authorizer.claims;
-  const userToken = c.req.header('authorization')?.replace(/^Bearer /i, '');
-  // トークンがなければ 403
-  if (userToken === undefined) {
-    return c.json({ message: messages.forbidden }, 403);
-  }
-  c.set('sub', sub);
-  c.set('userToken', userToken);
-  await next();
-});
+// API Gateway が確かめたトークンを Authorization ヘッダーから取り出し、ユーザーと一緒に持ちます。
+app.use(
+  bearerAuth<ChatEnv>({
+    verifyToken: (token, c) => {
+      c.set('userToken', token);
+      c.set('sub', c.env.event.requestContext.authorizer.claims.sub);
+      return true;
+    },
+  }),
+);
 
 app.onError((error, c) => {
+  // Authorization ヘッダーの形の誤りは、bearerAuth の応答をそのまま返します。
+  if (error instanceof HTTPException) {
+    return error.getResponse();
+  }
   console.error(error);
   return c.json({ message: messages.failed }, 500);
 });
@@ -281,7 +286,6 @@ async function recordCards(input: {
   toolCalls: Array<TypedToolCall<ToolSet>>;
 }) {
   const { sub, conversationId, writer } = input;
-  const now = new Date().toISOString();
   const member = await getMembership(db, sub);
   const context = member === null ? null : { db, member };
   const cards = await Promise.all(
@@ -301,9 +305,7 @@ async function recordCards(input: {
       target,
       names,
       status: 'requested',
-      createdAt: now,
       createdBy: sub,
-      updatedAt: now,
       updatedBy: sub,
     })),
   );

@@ -30,12 +30,12 @@ export async function getMembership(db: AwsDataApiPgDatabase, sub: string): Prom
   return memberships.at(0) ?? null;
 }
 
-// ロールの強さの順です。
-const roleRanks: Record<MemberRole, number> = { viewer: 1, editor: 2, manager: 3 };
+// ロールの強さの順です。DB の所属のロールの列の値の並び（弱い順）です。
+const ranks = userMembership.role.enumValues;
 
 // 所属が、指定したロール以上かを返します。全体管理者は、どのロールにも当てはまります。
 export const hasRole = (
   membership: { role: MemberRole; isAdmin: boolean },
   role: MemberRole,
 ) =>
-  membership.isAdmin || roleRanks[membership.role] >= roleRanks[role];
+  membership.isAdmin || ranks.indexOf(membership.role) >= ranks.indexOf(role);

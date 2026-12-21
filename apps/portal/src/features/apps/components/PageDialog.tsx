@@ -22,7 +22,7 @@ import { type ReactNode, useState } from 'react';
 import { unstable_rethrow, useRouter } from 'next/navigation';
 import { Controller, useForm } from 'react-hook-form';
 import { createPageAction, deletePageAction, updatePageAction } from '@/server/apps/actions';
-import type { AppRow } from '@/server/apps/data';
+import type { PageRow } from '@/server/apps/data';
 import { pageRoleLabels } from '../labels';
 import { pageSchema } from '../schema';
 import { serializeAppSearchParams } from '../search-params';
@@ -35,7 +35,7 @@ function PageForm({
   onSaved,
 }: {
   appId: string;
-  page: AppRow['pages'][number] | null;
+  page: PageRow | null;
   onSaved: (done: 'pageCreated' | 'pageSaved') => void;
 }) {
   const form = useForm({
@@ -179,7 +179,7 @@ export function PageDialog({
   children,
 }: {
   appId: string;
-  page: AppRow['pages'][number] | null;
+  page: PageRow | null;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
