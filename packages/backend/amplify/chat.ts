@@ -24,7 +24,7 @@ const systemPrompt = [
 ].join('\n');
 
 // チャットの経路です。会話の記録、利用者の入力の検査、Gateway 用のトークンの交換、AIの実行の仕組み（Harness）を作ります。
-// チャットのAPIは、チャットのスコープと、利用者のトークンだけに入る principal_type で受け付けます。
+// チャットのAPIは、チャットのスコープを持つトークンだけを受け付けます。チャットのスコープを持てるのは、ユーザーのトークンと、BFF がそれを交換したトークンだけです。
 // Harness は、BFF が交換用のクライアントで交換したトークンだけを受け付け、Gateway へは Harness 用の交換のクライアントで交換して呼びます。
 export function createChatBackend(props: {
   stack: Stack;
@@ -185,13 +185,6 @@ export function createChatBackend(props: {
         discoveryUrl,
         allowedClients: [props.tokenExchangeClient.userPoolClientId],
         allowedScopes: [chatScope],
-        customClaims: [
-          {
-            inboundTokenClaimName: 'principal_type',
-            inboundTokenClaimValueType: 'STRING',
-            authorizingClaimMatchValue: { claimMatchOperator: 'EQUALS', claimMatchValue: { matchValueString: 'user' } },
-          },
-        ],
       },
     },
     tags: [{ key: 'workops:feature', value: 'ai' }],
@@ -215,7 +208,7 @@ export function createChatBackend(props: {
   props.tokenExchangeSecret.grantRead(chatFunction);
 
   // チャットのAPIです。逐次返すため、アイドルの上限が長い REGIONAL にし、Lambda の応答をストリーミングで返します。
-  // チャットのスコープを持つトークンだけを受け付け、利用者のトークンかどうかは BFF が principal_type で確かめます。
+  // チャットのスコープを持つトークンだけを受け付けます。
   // オリジンの許可は BFF が登録されたアプリのURLで判定します。プリフライトとエラーの応答は固定の値しか返せないため、すべてのオリジンに返します。
   const api = new RestApi(stack, 'ChatApi', {
     endpointConfiguration: { types: [EndpointType.REGIONAL] },

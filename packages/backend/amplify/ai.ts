@@ -25,7 +25,6 @@ import {
   ProtocolType,
   Runtime,
   RuntimeAuthorizerConfiguration,
-  RuntimeCustomClaim,
 } from 'aws-cdk-lib/aws-bedrockagentcore';
 import { CfnManagedLoginBranding, CfnUserPool, CfnUserPoolClient, OAuthScope, ResourceServerScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import { Policy, PolicyStatement } from 'aws-cdk-lib/aws-iam';
@@ -253,11 +252,8 @@ export function createAiBackend(props: {
     }),
     protocolConfiguration: ProtocolType.MCP,
     tracingEnabled: true,
-    // Gateway が交換した、利用者のトークンだけを受け付けます。
-    // Gateway 用の交換のクライアントのマシン間の認可のトークンには principal_type が入らないため、ここで断ります。
-    authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [gatewayTokenExchangeClient], undefined, undefined, [
-      RuntimeCustomClaim.withStringValue('principal_type', 'user'),
-    ]),
+    // Gateway 用の交換のクライアントのトークンだけを受け付けます。そのマシン間の認可のトークンは act を持たないため、業務MCPサーバーが断ります。
+    authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [gatewayTokenExchangeClient]),
     // 業務MCPサーバーが、トークンの act と利用者を確かめるために受け取ります。
     requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
     environmentVariables: {

@@ -63,12 +63,12 @@ const app = new Hono<{ Bindings: { event: APIGatewayProxyWithCognitoAuthorizerEv
 // 登録したアプリのオリジンだけ許可する
 app.use(cors({ origin: async (origin) => ((await allowedOrigins).has(origin) ? origin : null), exposeHeaders: ['x-vercel-ai-ui-message-stream'] }));
 
-// 利用者のトークンだけを受け付けます。マシン間の認可のトークンには principal_type が入りません。
+// API Gateway が確かめたトークンから、ユーザーとトークンを取り出します。
 app.use(async (c, next) => {
-  const { sub, principal_type: principalType } = c.env.event.requestContext.authorizer.claims;
+  const { sub } = c.env.event.requestContext.authorizer.claims;
   const userToken = c.req.header('authorization')?.replace(/^Bearer /i, '');
-  // 利用者のトークンでなければ 403
-  if (principalType !== 'user' || userToken === undefined) {
+  // トークンがなければ 403
+  if (userToken === undefined) {
     return c.json({ message: messages.forbidden }, 403);
   }
   c.set('sub', sub);
