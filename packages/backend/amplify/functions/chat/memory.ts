@@ -2,6 +2,7 @@ import { env } from '$amplify/env/chat';
 import {
   BedrockAgentCoreClient,
   type Event,
+  EventFilterCondition,
   type HarnessMessage,
   type HarnessToolResultBlock,
   type HarnessToolUseBlock,
@@ -44,9 +45,9 @@ const recordSchema = z.object({
 // Harness のセッションのIDです。他人の会話を開けないように、利用者の sub を前に付けます。
 export const sessionId = (sub: string, conversationId: string) => `${sub}_${conversationId}`;
 
-// 利用者の会話の一覧です。新しい順に返します。
+// 利用者の会話の一覧です。中身のある会話だけを、新しい順に返します。
 export async function listConversations(sub: string) {
-  const pages = await Array.fromAsync(paginateListSessions({ client: agentCore }, { memoryId: env.MEMORY_ID, actorId: sub }));
+  const pages = await Array.fromAsync(paginateListSessions({ client: agentCore }, { memoryId: env.MEMORY_ID, actorId: sub, filter: { eventFilter: EventFilterCondition.HAS_EVENTS } }));
   return pages
     .flatMap((page) => page.sessionSummaries ?? [])
     .map((session) => ({ conversationId: session.sessionId?.slice(sub.length + 1), createdAt: session.createdAt }))
