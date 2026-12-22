@@ -179,8 +179,8 @@ export function createAiBackend(props: {
   });
 
   // チャットの経路で、BFF が Webアプリのトークンを Harness 用と Gateway 用のトークンに交換するクライアントです。
-  // 交換で発行できるのは元のトークンにあるスコープだけのため、Webアプリと同じチャットと Gateway の2つのスコープを持たせます。
-  // 交換だけに使い、client credentials は許しません。チャットのスコープを持つトークンは、利用者のトークンを交換したものだけになります。
+  // 交換で発行できるのは元のトークンにあるスコープだけのため、Webアプリと同じ Gateway の読み取りと書込みのスコープを持たせます。
+  // 交換だけに使い、client credentials は許しません。このクライアントのトークンは、利用者のトークンを交換したものだけになります。
   // Cognito は OAuth のフローを持たないクライアントに交換を許さないため、認可コードのフローを持たせます。ログインには使わないため、コールバックはどこにも届かない URL にします。
   // サインインに使う ID プロバイダーを持たせず、認可コードのフローでサインインできないようにします。
   const tokenExchangeClient = userPool.addClient('TokenExchangeClient', {
@@ -189,7 +189,7 @@ export function createAiBackend(props: {
     oAuth: {
       flows: { authorizationCodeGrant: true },
       callbackUrls: ['https://localhost/unused'],
-      scopes: [props.chatScope, gatewayOAuthScope, gatewayWriteOAuthScope],
+      scopes: [gatewayOAuthScope, gatewayWriteOAuthScope],
     },
   });
   const tokenExchangeClientResource = tokenExchangeClient.node.defaultChild;
@@ -204,7 +204,7 @@ export function createAiBackend(props: {
   // Harness が、BFF から受け取ったトークンを Gateway 用のトークンに交換するクライアントです。
   // Gateway の読み取りのスコープだけを許し、このクライアントのトークンでは書込みのツールを呼べません。書込みは、利用者の承認のあとに BFF が実行します。
   // 交換では、このクライアントのマシン間の認可のトークンを actor として添えます。交換したトークンは、ユーザーを sub に、このクライアントを act に持ちます。
-  // マシン間の認可のトークンは宛先（aud）とチャットのスコープを持たないため、Gateway・チャットのAPI・Harness のどれにも受け付けられません。
+  // マシン間の認可のトークンは、宛先（aud）がないため Gateway が、チャットのスコープがないためチャットのAPIが、BFF 用のクライアントのものでないため Harness が断ります。
   const harnessTokenExchangeClient = userPool.addClient('HarnessTokenExchangeClient', {
     generateSecret: true,
     oAuth: { flows: { clientCredentials: true }, scopes: [gatewayOAuthScope] },

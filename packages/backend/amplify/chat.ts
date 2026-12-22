@@ -24,7 +24,7 @@ const systemPrompt = [
 ].join('\n');
 
 // チャットの経路です。会話の記録、利用者の入力の検査、Gateway 用のトークンの交換、AIの実行の仕組み（Harness）を作ります。
-// チャットのAPIは、チャットのスコープを持つトークンだけを受け付けます。チャットのスコープを持てるのは、ユーザーのトークンと、BFF がそれを交換したトークンだけです。
+// チャットのAPIは、チャットのスコープを持つトークンだけを受け付けます。チャットのスコープを持てるのは、ユーザーのログインのトークンだけです。
 // Harness は、BFF が交換用のクライアントで交換したトークンだけを受け付け、Gateway へは Harness 用の交換のクライアントで交換して呼びます。
 export function createChatBackend(props: {
   stack: Stack;
@@ -186,7 +186,7 @@ export function createChatBackend(props: {
       customJwtAuthorizer: {
         discoveryUrl,
         allowedClients: [props.tokenExchangeClient.userPoolClientId],
-        allowedScopes: [chatScope],
+        allowedScopes: [gatewayScope],
       },
     },
     tags: [{ key: 'workops:feature', value: 'ai' }],

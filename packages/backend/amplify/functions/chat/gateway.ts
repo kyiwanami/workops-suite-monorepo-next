@@ -28,13 +28,14 @@ async function exchangeToken(userToken: string, scopes: string[], resources?: st
   return IssuedToken;
 }
 
-// Harness を呼ぶトークンです。Harness がこのトークンから Gateway 用のトークンを交換するため、Gateway のスコープも入れます。
+// Harness を呼ぶトークンです。Harness がこのトークンから Gateway 用のトークンを交換するため、Gateway の読み取りのスコープだけを入れます。
+// チャットのスコープを持たないため、このトークンではチャットのAPIを呼べません。
 // Cognito は、宛先を付けた交換では宛先のスコープしか発行しないため、宛先を付けません。
-export const exchangeForHarness = (userToken: string) => exchangeToken(userToken, ['workops/chat', env.GATEWAY_SCOPE]);
+export const exchangeForHarness = (userToken: string) => exchangeToken(userToken, [env.GATEWAY_SCOPE]);
 
-// Gateway を直接呼ぶトークンです。宛先（aud）を Gateway の公開の URL にします。ユーザーの承認のあとに書込みのツールを呼ぶため、書込みのスコープも入れます。
-export const exchangeForGateway = (userToken: string) =>
-  exchangeToken(userToken, [env.GATEWAY_SCOPE, env.GATEWAY_WRITE_SCOPE], [env.GATEWAY_PUBLIC_URL]);
+// Gateway を直接呼ぶトークンです。宛先（aud）を Gateway の公開の URL にします。ユーザーの承認のあとに書込みのツールを呼ぶため、書込みのスコープを入れます。
+// Harness は読み取りのスコープを持つトークンを受け付けるため、読み取りのスコープは入れません。読み取りのツールも、このトークンで呼べます。
+export const exchangeForGateway = (userToken: string) => exchangeToken(userToken, [env.GATEWAY_WRITE_SCOPE], [env.GATEWAY_PUBLIC_URL]);
 
 // Gateway のツールの公開名の接頭辞です。Gateway は、ターゲット名と「___」をツール名の前に付けます。
 // 書込みのツールは、Gateway のツールと名前が重ならないように、接頭辞を外した名前で Harness に渡します。

@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { serve } from '@hono/node-server';
-import { createMcpHandler, isJSONRPCRequest, OAuthError, OAuthErrorCode, requireBearerAuth } from '@modelcontextprotocol/server';
+import { createMcpHandler, OAuthError, OAuthErrorCode, requireBearerAuth } from '@modelcontextprotocol/server';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { isJsonObject } from 'aws-jwt-verify/safe-json-parse';
 import { Hono } from 'hono';
@@ -40,15 +40,12 @@ const authenticate = requireBearerAuth({
 const app = new Hono();
 app.get('/ping', (c) => c.json({ status: 'Healthy' }));
 app.all('/mcp', async (c) => {
-  // Runtime は、作成のときの稼働確認で、トークンを付けずに MCP の ping を送ります。ping はデータを返さないため、トークンなしで答えます。
-  const body = c.req.method === 'POST' ? await c.req.raw.clone().json().catch(() => undefined) : undefined;
-  if (isJSONRPCRequest(body) && body.method === 'ping') {
+  // Runtime は、作成のときの稼働確認で、トークンを付けずに MCP の ping を送ります。トークンのない要求は、利用者なしで処理します。
+  // 外からのトークンのない要求は Runtime が断り、ツールは利用者がいなければ失敗します。
+  if (c.req.header('Authorization') === undefined) {
     return mcp.fetch(c.req.raw);
   }
   const authInfo = await authenticate(c.req.raw);
-  if (authInfo instanceof Response) {
-    return authInfo;
-  }
-  return mcp.fetch(c.req.raw, { authInfo });
+  return authInfo instanceof Response ? authInfo : mcp.fetch(c.req.raw, { authInfo });
 });
 serve({ fetch: app.fetch, hostname: '0.0.0.0', port: 8000 });
